@@ -1,0 +1,119 @@
+Table accounts {
+  id uuid [pk]
+  role varchar(30) [not null]
+  status varchar(30) [not null]
+  created_at timestamp
+  updated_at timestamp
+}
+
+Table account_private {
+  account_id uuid [pk, ref: - accounts.id]
+  email_encrypted text [not null]
+  email_hash varchar(255) [unique, not null]
+  password_hash text [not null]
+}
+
+Table profiles {
+  id uuid [pk]
+  account_id uuid [unique, not null, ref: - accounts.id]
+  full_name varchar(150) [not null]
+  gender varchar(30) [not null]
+  date_of_birth date [not null]
+  marital_status varchar(50)
+  height_cm int
+  city varchar(100)
+  education varchar(150)
+  occupation varchar(150)
+  annual_income decimal(12,2)
+  about_me text
+  approval_status varchar(30) [not null]
+  created_at timestamp
+  updated_at timestamp
+}
+
+Table partner_preferences {
+  id uuid [pk]
+  profile_id uuid [unique, not null, ref: - profiles.id]
+  preferred_gender varchar(30)
+  min_age int
+  max_age int
+  min_height_cm int
+  max_height_cm int
+  preferred_city varchar(100)
+  preferred_education varchar(150)
+  preferred_marital_status varchar(50)
+}
+
+Table photos {
+  id uuid [pk]
+  profile_id uuid [not null, ref: > profiles.id]
+  storage_key text [not null]
+  photo_type varchar(30)
+  approval_status varchar(30)
+  is_primary boolean
+  uploaded_at timestamp
+}
+
+Table interests {
+  id uuid [pk]
+  sender_profile_id uuid [not null, ref: > profiles.id]
+  receiver_profile_id uuid [not null, ref: > profiles.id]
+  status varchar(30) [not null]
+  created_at timestamp
+  updated_at timestamp
+
+  indexes {
+    (sender_profile_id, receiver_profile_id) [unique]
+  }
+}
+
+Table messages {
+  id uuid [pk]
+  sender_profile_id uuid [not null, ref: > profiles.id]
+  receiver_profile_id uuid [not null, ref: > profiles.id]
+  message_text text [not null]
+  sent_at timestamp
+  read_at timestamp
+}
+
+Table blocks {
+  id uuid [pk]
+  blocker_profile_id uuid [not null, ref: > profiles.id]
+  blocked_profile_id uuid [not null, ref: > profiles.id]
+  created_at timestamp
+
+  indexes {
+    (blocker_profile_id, blocked_profile_id) [unique]
+  }
+}
+
+Table reports {
+  id uuid [pk]
+  reporter_profile_id uuid [not null, ref: > profiles.id]
+  reported_profile_id uuid [not null, ref: > profiles.id]
+  reason varchar(100) [not null]
+  description text
+  status varchar(30) [not null]
+  reviewed_by uuid [ref: > accounts.id]
+  created_at timestamp
+  reviewed_at timestamp
+}
+
+Table consents {
+  id uuid [pk]
+  account_id uuid [not null, ref: > accounts.id]
+  consent_type varchar(50) [not null]
+  version varchar(30)
+  accepted boolean [not null]
+  accepted_at timestamp
+}
+
+Table audit_logs {
+  id uuid [pk]
+  account_id uuid [ref: > accounts.id]
+  action varchar(100) [not null]
+  entity_type varchar(50)
+  entity_id uuid
+  ip_address varchar(45)
+  created_at timestamp
+}
