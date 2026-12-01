@@ -37,7 +37,8 @@ class SecurityConfiguration {
                 .authorizeHttpRequests(auth -> auth
                         .dispatcherTypeMatchers(DispatcherType.ERROR).permitAll()
                         .requestMatchers(signup, resend, signupVerify, login, loginVerify, csrfToken).permitAll()
-                        .anyRequest().authenticated())
+                        .requestMatchers("/api/admin/**").hasRole("ADMIN")
+                        .anyRequest().hasAnyRole("MEMBER", "ADMIN"))
                 .csrf(csrf -> csrf.ignoringRequestMatchers(signup, resend, signupVerify))
                 .exceptionHandling(errors -> errors.authenticationEntryPoint(new HttpStatusEntryPoint(HttpStatus.UNAUTHORIZED)))
                 .logout(logout -> logout.logoutUrl(LoginController.LOGOUT_PATH)

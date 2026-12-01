@@ -43,6 +43,9 @@ class SignupRequestTest {
     private SignupRequest requestWith(String email) {
         SignupRequest request = new SignupRequest();
         request.setEmail(email);
+        request.setConsentAccepted(true);
+        request.setMarriageIntentConfirmed(true);
+        request.setConsentVersion(SignupRequest.CONSENT_VERSION);
         return request;
     }
 }

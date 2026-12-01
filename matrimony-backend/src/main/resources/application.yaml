@@ -1,0 +1,10 @@
+server:
+  tomcat:
+    accesslog:
+      enabled: true
+      directory: "${MATRIMONY_ACCESS_LOG_DIR:${user.dir}/logs/access}"
+      prefix: access
+      suffix: .log
+      file-date-format: .yyyy-MM-dd
+      max-days: 365
+      pattern: "%a %t %m %U %s %D"

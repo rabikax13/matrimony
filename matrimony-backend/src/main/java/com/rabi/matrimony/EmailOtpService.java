@@ -20,7 +20,7 @@ import java.util.UUID;
 class EmailOtpService {
 
     private static final int EXPIRY_MINUTES = 10;
-    private static final int RESEND_SECONDS = 60;
+    static final int RESEND_SECONDS = 60;
     private static final int MAX_ATTEMPTS = 5;
 
     private final SecureRandom random = new SecureRandom();
@@ -55,7 +55,13 @@ class EmailOtpService {
                 return;
             }
 
-            String code = String.format(Locale.ROOT, "%06d", random.nextInt(1_000_000));
+            String code;
+            String digest;
+            do {
+                code = String.format(Locale.ROOT, "%06d", random.nextInt(1_000_000));
+                digest = hashCode(purpose, account.id(), code);
+            } while (existing.isPresent() && existing.get().hash().equals(digest));
+
             jdbc.sql("""
                     INSERT INTO email_otps (account_id, purpose, code_hash, expires_at, resend_after)
                     VALUES (:id, :purpose, :hash, :expires, :resend)
@@ -65,7 +71,7 @@ class EmailOtpService {
                     """)
                     .param("id", account.id())
                     .param("purpose", purpose.name())
-                    .param("hash", hashCode(purpose, account.id(), code))
+                    .param("hash", digest)
                     .param("expires", now.plusMinutes(EXPIRY_MINUTES))
                     .param("resend", now.plusSeconds(RESEND_SECONDS))
                     .update();
@@ -76,7 +82,7 @@ class EmailOtpService {
             String label = purpose == Purpose.SIGNUP ? "verification" : "login";
             message.setSubject("Your Matrimony " + label + " code");
             message.setText("Your Matrimony " + label + " code is " + code
-                    + ". It expires in " + EXPIRY_MINUTES + " minutes.");
+                    + ". It expires in " + EXPIRY_MINUTES + " minutes. If you requested another code, use the most recent email.");
             mail.send(message);
         });
     }

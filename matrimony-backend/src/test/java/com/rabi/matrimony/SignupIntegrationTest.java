@@ -41,6 +41,7 @@ class SignupIntegrationTest {
     void validatesRequestsAndStoresOnePendingAccountPerEmail() throws Exception {
         var cookies = new CookieManager();
         try (HttpClient client = HttpClient.newBuilder().cookieHandler(cookies).build()) {
+            assertEquals(401, get(client, LoginController.ADMIN_SESSION_PATH).statusCode());
             var invalid = postSignup(client, "invalid-email");
             assertEquals(400, invalid.statusCode());
             assertTrue(invalid.body().contains("\"code\":\"VALIDATION_FAILED\""));
@@ -48,18 +49,38 @@ class SignupIntegrationTest {
 
             String email = "signup-" + UUID.randomUUID() + "@example.com";
             String hash = crypto.hashForLookup(email);
+            var missingConsent = post(client, SignupController.SIGNUP_PATH,
+                    "{\"email\":\"" + email + "\"}");
+            assertEquals(400, missingConsent.statusCode());
+            var errors = json(missingConsent.body()).path("fieldErrors");
+            assertEquals("Accept the data-use notice to continue", errors.path("consentAccepted").get(0).asString());
+            assertEquals("Confirm that you are here to seek marriage", errors.path("marriageIntentConfirmed").get(0).asString());
+            assertEquals(0L, jdbc.sql("SELECT count(*) FROM account_private WHERE email_hash = :hash")
+                    .param("hash", hash).query(Long.class).single());
+
             UUID accountId = null;
             try {
-                assertEquals(202, postSignup(client, email).statusCode());
+                var firstSignup = postSignup(client, email);
+                assertEquals(202, firstSignup.statusCode());
+                assertEquals("60", firstSignup.headers().firstValue("Retry-After").orElseThrow());
                 var stored = jdbc.sql("""
-                        SELECT a.id, a.role, a.status, p.email_encrypted, p.password_hash
-                        FROM accounts a JOIN account_private p ON a.id = p.account_id
+                        SELECT a.id, a.role, a.status, p.email_encrypted, p.password_hash,
+                               host(a.signup_ip) AS signup_ip, c.consent_version,
+                               c.consent_accepted, c.marriage_intent_confirmed, c.accepted_at IS NOT NULL AS has_timestamp
+                        FROM accounts a
+                        JOIN account_private p ON a.id = p.account_id
+                        JOIN consents c ON c.account_id = a.id
                         WHERE p.email_hash = :hash
                         """).param("hash", hash).query().singleRow();
                 accountId = (UUID) stored.get("id");
                 assertEquals("MEMBER", stored.get("role"));
                 assertEquals("PENDING", stored.get("status"));
                 assertNull(stored.get("password_hash"));
+                assertEquals("127.0.0.1", stored.get("signup_ip"));
+                assertEquals(SignupRequest.CONSENT_VERSION, stored.get("consent_version"));
+                assertEquals(true, stored.get("consent_accepted"));
+                assertEquals(true, stored.get("marriage_intent_confirmed"));
+                assertEquals(true, stored.get("has_timestamp"));
                 String encryptedEmail = (String) stored.get("email_encrypted");
                 assertNotEquals(email, encryptedEmail);
                 assertEquals(email, crypto.decrypt(encryptedEmail));
@@ -87,9 +108,10 @@ class SignupIntegrationTest {
                         WHERE account_id = :id
                         """).param("id", accountId).update();
                 assertEquals(400, verifyCode(client, email, code).statusCode());
-                assertEquals(202, post(client, SignupController.RESEND_PATH,
-                        "{\"email\":\"" + email + "\"}").statusCode());
+                assertEquals(202, postSignup(client, email).statusCode());
                 String resentCode = lastCode(2, email);
+                assertNotEquals(code, resentCode);
+                assertEquals(400, verifyCode(client, email, code).statusCode());
                 assertEquals(204, verifyCode(client, email, resentCode).statusCode());
                 assertEquals(400, verifyCode(client, email, resentCode).statusCode());
                 assertEquals("ACTIVE", jdbc.sql("SELECT status FROM accounts WHERE id = :id")
@@ -107,6 +129,9 @@ class SignupIntegrationTest {
                 String loginCode = lastCode(3, email);
                 String loginJson = "{\"email\":\"" + email + "\",\"code\":\"" + loginCode + "\"}";
                 assertEquals(403, post(client, LoginController.VERIFY_PATH, loginJson).statusCode());
+                String wrongLoginCode = loginCode.equals("000000") ? "000001" : "000000";
+                String wrongLoginJson = "{\"email\":\"" + email + "\",\"code\":\"" + wrongLoginCode + "\"}";
+                assertEquals(400, postWithCsrf(client, LoginController.VERIFY_PATH, wrongLoginJson, csrf).statusCode());
                 var authenticated = postWithCsrf(client, LoginController.VERIFY_PATH, loginJson, csrf);
                 assertEquals(204, authenticated.statusCode());
                 assertNotEquals(anonymousSession, cookies.getCookieStore().getCookies().getFirst().getValue());
@@ -117,12 +142,26 @@ class SignupIntegrationTest {
                 assertEquals(200, session.statusCode());
                 assertEquals(accountId.toString(), json(session.body()).path("accountId").asString());
                 assertEquals("MEMBER", json(session.body()).path("role").asString());
+                assertEquals(403, get(client, LoginController.ADMIN_SESSION_PATH).statusCode());
                 assertEquals(403, post(client, LoginController.LOGOUT_PATH, "").statusCode());
 
                 var signedInCsrf = csrf(client);
                 assertEquals(400, postWithCsrf(client, LoginController.VERIFY_PATH, loginJson, signedInCsrf).statusCode());
                 assertEquals(204, postWithCsrf(client, LoginController.LOGOUT_PATH, "", signedInCsrf).statusCode());
                 assertEquals(401, get(client, LoginController.SESSION_PATH).statusCode());
+
+                jdbc.sql("UPDATE accounts SET role = 'ADMIN' WHERE id = :id")
+                        .param("id", accountId).update();
+                var adminCsrf = csrf(client);
+                assertEquals(202, postWithCsrf(client, LoginController.LOGIN_PATH, emailJson, adminCsrf).statusCode());
+                String adminCode = lastCode(4, email);
+                String adminJson = "{\"email\":\"" + email + "\",\"code\":\"" + adminCode + "\"}";
+                assertEquals(204, postWithCsrf(client, LoginController.VERIFY_PATH, adminJson, adminCsrf).statusCode());
+
+                var admin = get(client, LoginController.ADMIN_SESSION_PATH);
+                assertEquals(200, admin.statusCode());
+                assertEquals("ADMIN", json(admin.body()).path("role").asString());
+                assertEquals(accountId.toString(), json(admin.body()).path("accountId").asString());
             } finally {
                 if (accountId != null) {
                     jdbc.sql("DELETE FROM account_private WHERE account_id = :id")
@@ -135,7 +174,9 @@ class SignupIntegrationTest {
     }
 
     private HttpResponse<String> postSignup(HttpClient client, String email) throws Exception {
-        return post(client, SignupController.SIGNUP_PATH, "{\"email\":\"" + email + "\"}");
+        return post(client, SignupController.SIGNUP_PATH, """
+                {"email":"%s","consentAccepted":true,"marriageIntentConfirmed":true,"consentVersion":"signup-v1"}
+                """.formatted(email));
     }
 
     private HttpResponse<String> verifyCode(HttpClient client, String email, String code) throws Exception {
@@ -146,6 +187,7 @@ class SignupIntegrationTest {
     private HttpResponse<String> post(HttpClient client, String path, String json) throws Exception {
         HttpRequest request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + path))
                 .header("Content-Type", "application/json")
+                .header("X-Forwarded-For", "192.0.2.45")
                 .POST(HttpRequest.BodyPublishers.ofString(json))
                 .build();
         return client.send(request, HttpResponse.BodyHandlers.ofString());

@@ -1,0 +1,3 @@
+
+# Local HTTP access logs (including IDE runs from the repository root)
+/logs/

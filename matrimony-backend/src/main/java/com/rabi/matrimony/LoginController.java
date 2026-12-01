@@ -3,7 +3,6 @@ package com.rabi.matrimony;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import jakarta.validation.Valid;
-import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.Authentication;
@@ -14,7 +13,6 @@ import org.springframework.security.web.csrf.CsrfToken;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
-import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.util.List;
@@ -28,6 +26,7 @@ class LoginController {
     static final String CSRF_PATH = "/api/auth/csrf";
     static final String LOGOUT_PATH = "/api/auth/logout";
     static final String SESSION_PATH = "/api/auth/session";
+    static final String ADMIN_SESSION_PATH = "/api/admin/session";
 
     private final EmailOtpService otpService;
     private final SecurityContextRepository sessions;
@@ -43,9 +42,9 @@ class LoginController {
     }
 
     @PostMapping(LOGIN_PATH)
-    @ResponseStatus(HttpStatus.ACCEPTED)
-    void login(@Valid @RequestBody SignupRequest request) {
+    ResponseEntity<Void> login(@Valid @RequestBody EmailRequest request) {
         otpService.sendLogin(request.getEmail());
+        return SignupController.codeRequestAccepted();
     }
 
     @PostMapping(VERIFY_PATH)
@@ -71,7 +70,7 @@ class LoginController {
         return ResponseEntity.noContent().build();
     }
 
-    @GetMapping(SESSION_PATH)
+    @GetMapping({SESSION_PATH, ADMIN_SESSION_PATH})
     Map<String, String> session(Authentication authentication) {
         return Map.of("accountId", authentication.getName(),
                 "role", authentication.getAuthorities().iterator().next().getAuthority().substring("ROLE_".length()));

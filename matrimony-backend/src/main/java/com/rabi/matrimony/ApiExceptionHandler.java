@@ -1,6 +1,8 @@
 package com.rabi.matrimony;
 
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
 import org.springframework.mail.MailException;
 import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
@@ -25,6 +27,13 @@ public class ApiExceptionHandler {
                     .add(error.getDefaultMessage());
         }
         return new ApiError("VALIDATION_FAILED", "Check the submitted fields.", fieldErrors);
+    }
+
+    @ExceptionHandler(AuthRateLimitConfiguration.RateLimitExceeded.class)
+    public ResponseEntity<ApiError> handleRateLimit(AuthRateLimitConfiguration.RateLimitExceeded exception) {
+        return ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS)
+                .header(HttpHeaders.RETRY_AFTER, Long.toString(exception.retryAfter()))
+                .body(new ApiError("RATE_LIMITED", "Too many requests. Wait and try again.", Map.of()));
     }
 
     @ExceptionHandler(MailException.class)
