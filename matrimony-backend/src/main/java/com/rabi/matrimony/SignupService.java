@@ -12,9 +12,9 @@ class SignupService {
     private final JdbcClient jdbc;
     private final EmailCryptoService emailCrypto;
 
-    private final SignupOtpService otpService;
+    private final EmailOtpService otpService;
 
-    SignupService(JdbcClient jdbc, EmailCryptoService emailCrypto, SignupOtpService otpService) {
+    SignupService(JdbcClient jdbc, EmailCryptoService emailCrypto, EmailOtpService otpService) {
         this.jdbc = jdbc;
         this.emailCrypto = emailCrypto;
         this.otpService = otpService;

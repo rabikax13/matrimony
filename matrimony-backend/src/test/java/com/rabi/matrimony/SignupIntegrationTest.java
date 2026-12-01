@@ -10,6 +10,7 @@ import org.springframework.mail.javamail.JavaMailSender;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.mockito.ArgumentCaptor;
 
+import java.net.CookieManager;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -38,7 +39,8 @@ class SignupIntegrationTest {
 
     @Test
     void validatesRequestsAndStoresOnePendingAccountPerEmail() throws Exception {
-        try (HttpClient client = HttpClient.newHttpClient()) {
+        var cookies = new CookieManager();
+        try (HttpClient client = HttpClient.newBuilder().cookieHandler(cookies).build()) {
             var invalid = postSignup(client, "invalid-email");
             assertEquals(400, invalid.statusCode());
             assertTrue(invalid.body().contains("\"code\":\"VALIDATION_FAILED\""));
@@ -69,7 +71,7 @@ class SignupIntegrationTest {
                 assertEquals(202, post(client, SignupController.RESEND_PATH,
                         "{\"email\":\"" + email + "\"}").statusCode());
                 String code = lastCode(1, email);
-                String storedHash = jdbc.sql("SELECT code_hash FROM signup_otps WHERE account_id = :id")
+                String storedHash = jdbc.sql("SELECT code_hash FROM email_otps WHERE account_id = :id")
                         .param("id", accountId).query(String.class).single();
                 assertEquals(crypto.hashSignupCode(accountId, code), storedHash);
 
@@ -80,7 +82,7 @@ class SignupIntegrationTest {
                 assertEquals(400, verifyCode(client, email, code).statusCode());
 
                 jdbc.sql("""
-                        UPDATE signup_otps SET expires_at = CURRENT_TIMESTAMP - INTERVAL '2 minutes',
+                        UPDATE email_otps SET expires_at = CURRENT_TIMESTAMP - INTERVAL '2 minutes',
                             resend_after = CURRENT_TIMESTAMP - INTERVAL '1 minute', failed_attempts = 0
                         WHERE account_id = :id
                         """).param("id", accountId).update();
@@ -92,8 +94,35 @@ class SignupIntegrationTest {
                 assertEquals(400, verifyCode(client, email, resentCode).statusCode());
                 assertEquals("ACTIVE", jdbc.sql("SELECT status FROM accounts WHERE id = :id")
                         .param("id", accountId).query(String.class).single());
-                assertEquals(0L, jdbc.sql("SELECT count(*) FROM signup_otps WHERE account_id = :id")
+                assertEquals(0L, jdbc.sql("SELECT count(*) FROM email_otps WHERE account_id = :id")
                         .param("id", accountId).query(Long.class).single());
+
+                assertEquals(401, get(client, LoginController.SESSION_PATH).statusCode());
+                String emailJson = "{\"email\":\"" + email + "\"}";
+                assertEquals(403, post(client, LoginController.LOGIN_PATH, emailJson).statusCode());
+
+                var csrf = csrf(client);
+                String anonymousSession = cookies.getCookieStore().getCookies().getFirst().getValue();
+                assertEquals(202, postWithCsrf(client, LoginController.LOGIN_PATH, emailJson, csrf).statusCode());
+                String loginCode = lastCode(3, email);
+                String loginJson = "{\"email\":\"" + email + "\",\"code\":\"" + loginCode + "\"}";
+                assertEquals(403, post(client, LoginController.VERIFY_PATH, loginJson).statusCode());
+                var authenticated = postWithCsrf(client, LoginController.VERIFY_PATH, loginJson, csrf);
+                assertEquals(204, authenticated.statusCode());
+                assertNotEquals(anonymousSession, cookies.getCookieStore().getCookies().getFirst().getValue());
+                assertTrue(authenticated.headers().allValues("set-cookie").stream()
+                        .anyMatch(header -> header.contains("HttpOnly") && header.contains("SameSite=Lax")));
+
+                var session = get(client, LoginController.SESSION_PATH);
+                assertEquals(200, session.statusCode());
+                assertEquals(accountId.toString(), json(session.body()).path("accountId").asString());
+                assertEquals("MEMBER", json(session.body()).path("role").asString());
+                assertEquals(403, post(client, LoginController.LOGOUT_PATH, "").statusCode());
+
+                var signedInCsrf = csrf(client);
+                assertEquals(400, postWithCsrf(client, LoginController.VERIFY_PATH, loginJson, signedInCsrf).statusCode());
+                assertEquals(204, postWithCsrf(client, LoginController.LOGOUT_PATH, "", signedInCsrf).statusCode());
+                assertEquals(401, get(client, LoginController.SESSION_PATH).statusCode());
             } finally {
                 if (accountId != null) {
                     jdbc.sql("DELETE FROM account_private WHERE account_id = :id")
@@ -118,6 +147,31 @@ class SignupIntegrationTest {
         HttpRequest request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + path))
                 .header("Content-Type", "application/json")
                 .POST(HttpRequest.BodyPublishers.ofString(json))
+                .build();
+        return client.send(request, HttpResponse.BodyHandlers.ofString());
+    }
+
+    private HttpResponse<String> get(HttpClient client, String path) throws Exception {
+        var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + path)).GET().build();
+        return client.send(request, HttpResponse.BodyHandlers.ofString());
+    }
+
+    private tools.jackson.databind.JsonNode csrf(HttpClient client) throws Exception {
+        var response = get(client, LoginController.CSRF_PATH);
+        assertEquals(200, response.statusCode());
+        return json(response.body());
+    }
+
+    private tools.jackson.databind.JsonNode json(String body) {
+        return tools.jackson.databind.json.JsonMapper.builder().build().readTree(body);
+    }
+
+    private HttpResponse<String> postWithCsrf(HttpClient client, String path, String body,
+                                               tools.jackson.databind.JsonNode csrf) throws Exception {
+        var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + path))
+                .header("Content-Type", "application/json")
+                .header(csrf.path("headerName").asString(), csrf.path("token").asString())
+                .POST(HttpRequest.BodyPublishers.ofString(body))
                 .build();
         return client.send(request, HttpResponse.BodyHandlers.ofString());
     }

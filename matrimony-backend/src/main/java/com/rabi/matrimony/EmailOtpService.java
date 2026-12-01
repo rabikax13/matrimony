@@ -13,10 +13,11 @@ import java.security.SecureRandom;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.Locale;
+import java.util.Optional;
 import java.util.UUID;
 
 @Service
-class SignupOtpService {
+class EmailOtpService {
 
     private static final int EXPIRY_MINUTES = 10;
     private static final int RESEND_SECONDS = 60;
@@ -28,7 +29,7 @@ class SignupOtpService {
     private final JavaMailSender mail;
     private final String sender;
 
-    SignupOtpService(JdbcClient jdbc, EmailCryptoService crypto, JavaMailSender mail,
+    EmailOtpService(JdbcClient jdbc, EmailCryptoService crypto, JavaMailSender mail,
                      @Value("${app.mail.from}") String sender) {
         this.jdbc = jdbc;
         this.crypto = crypto;
@@ -38,23 +39,33 @@ class SignupOtpService {
 
     @Transactional
     public void send(String email) {
-        findPendingAccount(email).ifPresent(account -> {
+        send(email, Purpose.SIGNUP);
+    }
+
+    @Transactional
+    public void sendLogin(String email) {
+        send(email, Purpose.LOGIN);
+    }
+
+    private void send(String email, Purpose purpose) {
+        findAccount(email, purpose).ifPresent(account -> {
             var now = OffsetDateTime.now(ZoneOffset.UTC);
-            var existing = findOtp(account.id());
+            var existing = findOtp(account.id(), purpose);
             if (existing.isPresent() && now.isBefore(existing.get().resendAfter())) {
                 return;
             }
 
             String code = String.format(Locale.ROOT, "%06d", random.nextInt(1_000_000));
             jdbc.sql("""
-                    INSERT INTO signup_otps (account_id, code_hash, expires_at, resend_after)
-                    VALUES (:id, :hash, :expires, :resend)
+                    INSERT INTO email_otps (account_id, purpose, code_hash, expires_at, resend_after)
+                    VALUES (:id, :purpose, :hash, :expires, :resend)
                     ON CONFLICT (account_id) DO UPDATE
-                    SET code_hash = EXCLUDED.code_hash, expires_at = EXCLUDED.expires_at,
+                    SET purpose = EXCLUDED.purpose, code_hash = EXCLUDED.code_hash, expires_at = EXCLUDED.expires_at,
                         resend_after = EXCLUDED.resend_after, failed_attempts = 0
                     """)
                     .param("id", account.id())
-                    .param("hash", crypto.hashSignupCode(account.id(), code))
+                    .param("purpose", purpose.name())
+                    .param("hash", hashCode(purpose, account.id(), code))
                     .param("expires", now.plusMinutes(EXPIRY_MINUTES))
                     .param("resend", now.plusSeconds(RESEND_SECONDS))
                     .update();
@@ -62,8 +73,9 @@ class SignupOtpService {
             var message = new SimpleMailMessage();
             message.setFrom(sender);
             message.setTo(crypto.decrypt(account.encryptedEmail()));
-            message.setSubject("Your Matrimony verification code");
-            message.setText("Your Matrimony verification code is " + code
+            String label = purpose == Purpose.SIGNUP ? "verification" : "login";
+            message.setSubject("Your Matrimony " + label + " code");
+            message.setText("Your Matrimony " + label + " code is " + code
                     + ". It expires in " + EXPIRY_MINUTES + " minutes.");
             mail.send(message);
         });
@@ -71,54 +83,73 @@ class SignupOtpService {
 
     @Transactional
     public boolean verify(String email, String code) {
-        var account = findPendingAccount(email);
+        var account = consume(email, code, Purpose.SIGNUP);
+        account.ifPresent(verified -> jdbc.sql("UPDATE accounts SET status = 'ACTIVE' WHERE id = :id")
+                .param("id", verified.id()).update());
+        return account.isPresent();
+    }
+
+    @Transactional
+    public Optional<VerifiedAccount> verifyLogin(String email, String code) {
+        return consume(email, code, Purpose.LOGIN)
+                .map(account -> new VerifiedAccount(account.id(), account.role()));
+    }
+
+    private Optional<Account> consume(String email, String code, Purpose purpose) {
+        var account = findAccount(email, purpose);
         if (account.isEmpty()) {
-            return false;
+            return Optional.empty();
         }
         UUID id = account.get().id();
-        var currentOtp = findOtp(id);
+        var currentOtp = findOtp(id, purpose);
         if (currentOtp.isEmpty()) {
-            return false;
+            return Optional.empty();
         }
+
         var otp = currentOtp.get();
         if (!OffsetDateTime.now(ZoneOffset.UTC).isBefore(otp.expiresAt())
                 || otp.failedAttempts() >= MAX_ATTEMPTS) {
-            return false;
+            return Optional.empty();
         }
 
-        String candidate = crypto.hashSignupCode(id, code);
+        String candidate = hashCode(purpose, id, code);
         if (!MessageDigest.isEqual(otp.hash().getBytes(StandardCharsets.US_ASCII),
                 candidate.getBytes(StandardCharsets.US_ASCII))) {
-            jdbc.sql("UPDATE signup_otps SET failed_attempts = failed_attempts + 1 WHERE account_id = :id")
+            jdbc.sql("UPDATE email_otps SET failed_attempts = failed_attempts + 1 WHERE account_id = :id")
                     .param("id", id).update();
-            return false;
+            return Optional.empty();
         }
 
-        jdbc.sql("UPDATE accounts SET status = 'ACTIVE' WHERE id = :id")
+        jdbc.sql("DELETE FROM email_otps WHERE account_id = :id")
                 .param("id", id).update();
-        jdbc.sql("DELETE FROM signup_otps WHERE account_id = :id")
-                .param("id", id).update();
-        return true;
+        return account;
     }
 
-    private java.util.Optional<PendingAccount> findPendingAccount(String email) {
+    private String hashCode(Purpose purpose, UUID id, String code) {
+        return purpose == Purpose.SIGNUP ? crypto.hashSignupCode(id, code) : crypto.hashLoginCode(id, code);
+    }
+
+    private Optional<Account> findAccount(String email, Purpose purpose) {
         return jdbc.sql("""
-                SELECT a.id, p.email_encrypted
+                SELECT a.id, a.role, p.email_encrypted
                 FROM accounts a JOIN account_private p ON p.account_id = a.id
-                WHERE p.email_hash = :hash AND a.status = 'PENDING'
+                WHERE p.email_hash = :hash AND a.status = :status
                 FOR UPDATE OF a
                 """)
                 .param("hash", crypto.hashForLookup(email))
-                .query((rs, row) -> new PendingAccount(rs.getObject("id", UUID.class), rs.getString("email_encrypted")))
+                .param("status", purpose == Purpose.SIGNUP ? "PENDING" : "ACTIVE")
+                .query((rs, row) -> new Account(rs.getObject("id", UUID.class),
+                        rs.getString("role"), rs.getString("email_encrypted")))
                 .optional();
     }
 
-    private java.util.Optional<Otp> findOtp(UUID id) {
+    private Optional<Otp> findOtp(UUID id, Purpose purpose) {
         return jdbc.sql("""
                 SELECT code_hash, expires_at, resend_after, failed_attempts
-                FROM signup_otps WHERE account_id = :id
+                FROM email_otps WHERE account_id = :id AND purpose = :purpose
                 """)
                 .param("id", id)
+                .param("purpose", purpose.name())
                 .query((rs, row) -> new Otp(rs.getString("code_hash"),
                         rs.getObject("expires_at", OffsetDateTime.class),
                         rs.getObject("resend_after", OffsetDateTime.class),
@@ -126,7 +157,14 @@ class SignupOtpService {
                 .optional();
     }
 
-    private record PendingAccount(UUID id, String encryptedEmail) {
+    private enum Purpose {
+        SIGNUP, LOGIN
+    }
+
+    record VerifiedAccount(UUID id, String role) {
+    }
+
+    private record Account(UUID id, String role, String encryptedEmail) {
     }
 
     private record Otp(String hash, OffsetDateTime expiresAt, OffsetDateTime resendAfter, int failedAttempts) {

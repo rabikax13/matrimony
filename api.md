@@ -4,14 +4,14 @@
 
 | Method |            Endpoint         | Access                            |
 |--------|-----------------------------|-----------------------------------|
-| POST   | `/api/auth/signup           | Anyone                            |
+| POST   | `/api/auth/signup`          | Anyone                            |
 | POST   | `/api/auth/verify-otp`      | Anyone with pending signup        |
 | POST   | `/api/auth/resend-otp`      | Anyone with pending signup        |
-| POST   | `/api/auth/login`           | Anyone                            |
-| POST   | `/api/auth/refresh`         | Logged-in user with refresh token |
-| POST   | `/api/auth/logout`          | Logged-in user                    |
-| POST   | `/api/auth/forgot-password` | Anyone                            |
-| POST   | `/api/auth/reset-password`  | Anyone with valid reset token     |
+| GET    | `/api/auth/csrf`            | Anyone                            |
+| POST   | `/api/auth/login`           | Anyone with a CSRF token          |
+| POST   | `/api/auth/login/verify-otp` | Anyone with a login OTP and CSRF token |
+| GET    | `/api/auth/session`         | Logged-in user                    |
+| POST   | `/api/auth/logout`          | Logged-in user with a CSRF token  |
 
 ## 2. Profiles and Preferences
 

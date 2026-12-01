@@ -20,9 +20,9 @@ class SignupController {
     static final String VERIFY_PATH = "/api/auth/verify-otp";
 
     private final SignupService signupService;
-    private final SignupOtpService otpService;
+    private final EmailOtpService otpService;
 
-    SignupController(SignupService signupService, SignupOtpService otpService) {
+    SignupController(SignupService signupService, EmailOtpService otpService) {
         this.signupService = signupService;
         this.otpService = otpService;
     }
@@ -34,10 +34,14 @@ class SignupController {
     }
 
     @PostMapping(VERIFY_PATH)
-    ResponseEntity<ApiError> verify(@Valid @RequestBody VerifySignupOtpRequest request) {
+    ResponseEntity<ApiError> verify(@Valid @RequestBody VerifyEmailOtpRequest request) {
         if (otpService.verify(request.email(), request.code())) {
             return ResponseEntity.noContent().build();
         }
+        return invalidOtp();
+    }
+
+    static ResponseEntity<ApiError> invalidOtp() {
         return ResponseEntity.badRequest().body(new ApiError("INVALID_OTP",
                 "The verification code could not be accepted.",
                 Map.of("code", List.of("Check the code or request a new one."))));

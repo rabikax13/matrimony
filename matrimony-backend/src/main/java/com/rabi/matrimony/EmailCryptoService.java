@@ -92,6 +92,10 @@ public class EmailCryptoService {
         return hmac("signup-otp:" + accountId + ":" + code);
     }
 
+    String hashLoginCode(java.util.UUID accountId, String code) {
+        return hmac("login-otp:" + accountId + ":" + code);
+    }
+
     private String hmac(String input) {
         try {
             Mac mac = Mac.getInstance(HMAC_ALGORITHM);
