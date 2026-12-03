@@ -1,4 +1,4 @@
-"""Run browser or private API tests with disposable local services."""
+"""Run backend, browser or private API tests with disposable local services."""
 
 import argparse
 import base64
@@ -75,11 +75,7 @@ def start_services(directory, processes, browser):
     subprocess.run([pg / "createdb", "-h", HOST, "-p", str(db_port), "-U", "postgres",
                     db_name], check=True, env={**os.environ, "PGCONNECT_TIMEOUT": "5"})
 
-    # Use the app defaults while excluding this checkout's optional local secrets import.
-    defaults = BACKEND / "src/main/resources/application.properties"
-    properties = directory / "e2e.properties"
-    properties.write_text("\n".join(line for line in defaults.read_text().splitlines()
-                                    if not line.startswith("spring.config.import=")) + "\n")
+    properties = ROOT / "scripts" / "test-application.properties"
     env = {
         **os.environ,
         "SPRING_CONFIG_LOCATION": f"classpath:/application.yaml,file:{properties}",
@@ -136,16 +132,21 @@ def start_services(directory, processes, browser):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("suite", choices=("browser", "access"))
-    browser = parser.parse_args().suite == "browser"
-    test = "BrowserJourneyTest" if browser else "PrivateApiAccessIntegrationTest"
+    parser.add_argument("suite", choices=("backend", "browser", "access"))
+    suite = parser.parse_args().suite
+    command = [BACKEND / "mvnw", "-B"]
+    if suite == "backend":
+        command.append("verify")
+    else:
+        test = "BrowserJourneyTest" if suite == "browser" else "PrivateApiAccessIntegrationTest"
+        command.extend([f"-Dtest={test}", "test"])
+
     with TemporaryDirectory(prefix="matrimony-test-", dir="/tmp") as tmp:
         directory = Path(tmp)
         processes = []
         try:
-            env = start_services(directory, processes, browser)
-            return subprocess.run([BACKEND / "mvnw", f"-Dtest={test}", "test"],
-                                  cwd=BACKEND, env=env, check=False).returncode
+            env = start_services(directory, processes, browser=suite == "browser")
+            return subprocess.run(command, cwd=BACKEND, env=env, check=False).returncode
         except (OSError, RuntimeError, subprocess.CalledProcessError) as failure:
             print(f"Could not run the integration tests. {failure}", flush=True)
             return 1

@@ -1,0 +1,79 @@
+name: Build and test
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      MATRIMONY_E2E_PG_BIN: /usr/lib/postgresql/16/bin
+
+    steps:
+      - name: Check out the project
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Set up Java 25
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
+        with:
+          distribution: temurin
+          java-version: '25'
+          cache: maven
+          cache-dependency-path: matrimony-backend/pom.xml
+
+      - name: Build Spring Boot and run backend tests
+        run: python3 scripts/run_integration_tests.py backend
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install frontend dependencies, lint and build
+        working-directory: frontend
+        run: |
+          npm ci
+          npm run lint
+          npm run build
+
+      - name: Set up Go for the test photo storage
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version: '1.26.x'
+          cache: false
+
+      - name: Install isolated test services
+        run: |
+          test_bin="$RUNNER_TEMP/matrimony-bin"
+          mailpit_archive="$RUNNER_TEMP/mailpit-linux-amd64.tar.gz"
+          mkdir -p "$test_bin"
+
+          curl --fail --silent --show-error --location --retry 3 \
+            https://github.com/axllent/mailpit/releases/download/v1.34.1/mailpit-linux-amd64.tar.gz \
+            --output "$mailpit_archive"
+          printf '%s  %s\n' 018fb5d931f8d3725ea46839622fcb89ab2440a104186c7f410a74ada04895cc "$mailpit_archive" |
+            sha256sum --check
+          tar -xzf "$mailpit_archive" -C "$test_bin" mailpit
+
+          GOBIN="$test_bin" CGO_ENABLED=0 go install github.com/minio/minio@RELEASE.2025-10-15T17-29-55Z
+          printf 'MATRIMONY_E2E_MAILPIT=%s/mailpit\nMATRIMONY_E2E_MINIO=%s/minio\n' \
+            "$test_bin" "$test_bin" >> "$GITHUB_ENV"
+
+      - name: Install Chromium
+        working-directory: frontend
+        run: npx playwright install --with-deps chromium
+
+      - name: Run Playwright on the built application
+        working-directory: frontend
+        env:
+          MATRIMONY_E2E_PREVIEW: '1'
+        run: npm run test:e2e
