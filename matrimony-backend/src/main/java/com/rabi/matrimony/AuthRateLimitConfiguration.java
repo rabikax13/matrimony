@@ -30,7 +30,7 @@ class AuthRateLimitConfiguration implements WebMvcConfigurer {
         registry.addInterceptor(sendLimit).addPathPatterns(
                 SignupController.SIGNUP_PATH, SignupController.RESEND_PATH, LoginController.LOGIN_PATH);
         registry.addInterceptor(verifyLimit).addPathPatterns(
-                SignupController.VERIFY_PATH, LoginController.VERIFY_PATH);
+                SignupController.VERIFY_PATH, LoginController.VERIFY_PATH, LoginController.ADMIN_VERIFY_PATH);
     }
 
     private static final class RateLimiter implements HandlerInterceptor {
@@ -75,19 +75,6 @@ class AuthRateLimitConfiguration implements WebMvcConfigurer {
                 long retryAfter = TimeUnit.NANOSECONDS.toSeconds(WINDOW_NANOS - elapsed - 1) + 1;
                 throw new RateLimitExceeded(retryAfter);
             }
-        }
-    }
-
-    static final class RateLimitExceeded extends RuntimeException {
-
-        private final long retryAfter;
-
-        RateLimitExceeded(long retryAfter) {
-            this.retryAfter = retryAfter;
-        }
-
-        long retryAfter() {
-            return retryAfter;
         }
     }
 }

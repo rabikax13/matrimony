@@ -1,0 +1,45 @@
+.legal-footer {
+  border-top: 1px solid var(--line);
+  background: var(--paper);
+  padding: 1.15rem max(1rem, calc((100vw - 65rem) / 2));
+}
+.legal-footer nav { display: flex; flex-wrap: wrap; gap: .5rem 1.25rem; font-size: .9rem; }
+.legal-footer a { text-underline-offset: .2em; }
+.legal-footer [aria-current="page"] { font-weight: 700; }
+
+.legal-layout.auth-shell, .site-header + .auth-shell:has(+ .legal-footer) {
+  min-height: calc(100svh - 8.5rem);
+}
+.legal-layout.auth-shell {
+  align-items: start;
+  padding-block: clamp(1.35rem, 6vw, 3.25rem);
+}
+.legal-page.auth-card { width: min(100%, 51rem); }
+.legal-page h1 { color: var(--accent); font-size: clamp(2rem, 5vw, 3.1rem); }
+.legal-page > p { max-width: 54ch; font-size: 1.04rem; color: var(--muted); }
+.legal-page section { border-top: 1px solid var(--line); margin-top: 1.3rem; padding-top: 1.15rem; }
+.legal-page h2 { margin: 0 0 .45rem; font-size: 1.12rem; }
+.legal-page section p { max-width: 68ch; margin: .45rem 0 0; }
+
+.account-erasure { margin-top: .9rem; padding-top: 1rem; border-top: 1px solid var(--line); }
+.account-erasure p { margin: .5rem 0 .75rem; }
+.erase-outline { background: transparent; border-color: currentColor; color: var(--danger); }
+.erase-dialog {
+  width: min(29rem, calc(100% - 2rem));
+  padding: clamp(1rem, 4vw, 1.65rem);
+  color: var(--ink);
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: .75rem;
+}
+.erase-dialog::backdrop { background: rgb(36 21 26 / .55); }
+.erase-dialog h2 { font-size: 1.2rem; }
+.erase-actions { display: flex; flex-wrap: wrap; gap: .6rem; margin-top: .5rem; }
+.erase-submit { background: var(--danger); }
+.erase-submit:disabled { cursor: default; }
+.erasure-notice {
+  background: #edf4ec;
+  color: #354e38;
+  padding: .7rem .9rem;
+  border-radius: .45rem;
+}

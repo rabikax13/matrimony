@@ -8,3 +8,25 @@ server:
       file-date-format: .yyyy-MM-dd
       max-days: 365
       pattern: "%a %t %m %U %s %D"
+
+spring:
+  servlet:
+    multipart:
+      max-file-size: 5MB
+      max-request-size: 6MB
+
+app:
+  mail:
+    frontend-url: "${MATRIMONY_FRONTEND_URL:http://localhost:5173}"
+  admin:
+    totp-secrets: "${ADMIN_TOTP_SECRETS:}"
+  discovery:
+    rate-limit:
+      search-per-minute: "${SEARCH_RATE_LIMIT_PER_MINUTE:30}"
+      profile-views-per-minute: "${PROFILE_VIEW_RATE_LIMIT_PER_MINUTE:60}"
+  photos:
+    endpoint: "${PHOTO_S3_ENDPOINT:http://127.0.0.1:9000}"
+    region: "${PHOTO_S3_REGION:us-east-1}"
+    bucket: "${PHOTO_S3_BUCKET:matrimony-private-photos}"
+    access-key: "${PHOTO_S3_ACCESS_KEY:}"
+    secret-key: "${PHOTO_S3_SECRET_KEY:}"

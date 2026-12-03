@@ -7,11 +7,13 @@ Table accounts {
 }
 
 Table account_private {
-  account_id uuid [pk, ref: - accounts.id]
+  account_id uuid [pk]
   email_encrypted text [not null]
   email_hash varchar(255) [unique, not null]
   password_hash text [not null]
 }
+
+Ref: account_private.account_id - accounts.id [delete: cascade]
 
 Table profiles {
   id uuid [pk]
@@ -58,32 +60,32 @@ Table interests {
   id uuid [pk]
   sender_profile_id uuid [not null, ref: > profiles.id]
   receiver_profile_id uuid [not null, ref: > profiles.id]
-  status varchar(30) [not null]
-  created_at timestamp
-  updated_at timestamp
+  status varchar(20) [not null, default: 'PENDING']
+  created_at timestamptz [not null]
+  responded_at timestamptz
+  Note: 'V13 checks different sender and receiver profiles and indexes the sorted pair so either direction shares one interest.'
+}
 
+Table chat_messages {
+  id uuid [pk]
+  interest_id uuid [not null, ref: > interests.id]
+  sender_profile_id uuid [not null, ref: > profiles.id]
+  message_text varchar(1000) [not null]
+  created_at timestamptz [not null]
   indexes {
-    (sender_profile_id, receiver_profile_id) [unique]
+    (interest_id, created_at, id)
+    sender_profile_id
   }
 }
 
-Table messages {
-  id uuid [pk]
-  sender_profile_id uuid [not null, ref: > profiles.id]
-  receiver_profile_id uuid [not null, ref: > profiles.id]
-  message_text text [not null]
-  sent_at timestamp
-  read_at timestamp
-}
-
 Table blocks {
-  id uuid [pk]
   blocker_profile_id uuid [not null, ref: > profiles.id]
   blocked_profile_id uuid [not null, ref: > profiles.id]
-  created_at timestamp
+  created_at timestamptz [not null]
 
   indexes {
-    (blocker_profile_id, blocked_profile_id) [unique]
+    (blocker_profile_id, blocked_profile_id) [pk]
+    (blocked_profile_id, blocker_profile_id)
   }
 }
 
@@ -91,12 +93,20 @@ Table reports {
   id uuid [pk]
   reporter_profile_id uuid [not null, ref: > profiles.id]
   reported_profile_id uuid [not null, ref: > profiles.id]
-  reason varchar(100) [not null]
-  description text
-  status varchar(30) [not null]
+  reason varchar(32) [not null]
+  description varchar(1000)
+  status varchar(12) [not null, default: 'OPEN']
   reviewed_by uuid [ref: > accounts.id]
-  created_at timestamp
-  reviewed_at timestamp
+  created_at timestamptz [not null]
+  reviewed_at timestamptz
+
+  indexes {
+    reporter_profile_id
+    reported_profile_id
+    (status, created_at, id)
+    (reporter_profile_id, reported_profile_id) [note: 'Unique while the report is open']
+    reviewed_by [note: 'Indexed when the reviewer exists']
+  }
 }
 
 Table consents {
@@ -117,3 +127,26 @@ Table audit_logs {
   ip_address varchar(45)
   created_at timestamp
 }
+
+
+Table photo_erasure_queue {
+  profile_id uuid [pk, note: 'Identifies the storage prefix after the profile is erased']
+  next_attempt_at timestamptz [not null]
+
+  indexes {
+    (next_attempt_at, profile_id)
+  }
+}
+
+Table discovery_rate_limits {
+  account_id uuid [not null]
+  action varchar(16) [not null]
+  expires_at timestamptz [not null]
+  request_count integer [not null]
+
+  indexes {
+    (account_id, action) [pk]
+  }
+}
+
+Ref: discovery_rate_limits.account_id > accounts.id [delete: cascade]

@@ -1,13 +1,13 @@
 import { useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
-import { AuthError, postAuth, readSession } from './auth'
+import { AuthError, landingPage, postAuth, readSession } from './auth'
 
 const CONSENT_VERSION = 'signup-v1'
 type Field = 'email' | 'code' | 'consentAccepted' | 'marriageIntentConfirmed'
 
 function AuthForm({ mode }: { mode: 'signup' | 'login' }) {
   const isSignup = mode === 'signup'
-  const [step, setStep] = useState<'email' | 'code' | 'verified'>('email')
+  const [step, setStep] = useState<'email' | 'code' | 'authenticator'>('email')
   const [email, setEmail] = useState('')
   const [code, setCode] = useState('')
   const [busy, setBusy] = useState(false)
@@ -31,7 +31,7 @@ function AuthForm({ mode }: { mode: 'signup' | 'login' }) {
   }, [resendUntil])
 
   useEffect(() => {
-    if (step === 'code') codeInput.current?.focus()
+    if (step === 'code' || step === 'authenticator') codeInput.current?.focus()
   }, [step])
 
   function clearMessages() {
@@ -46,6 +46,10 @@ function AuthForm({ mode }: { mode: 'signup' | 'login' }) {
     try {
       await action()
     } catch (failure) {
+      if (failure instanceof AuthError && failure.body.code === 'ADMIN_CHALLENGE_EXPIRED') {
+        setStep('email')
+        setCode('')
+      }
       const fields = failure instanceof AuthError ? failure.body.fieldErrors : undefined
       const visibleFields: Field[] = field === 'email' && isSignup && step === 'email'
         ? ['email', 'consentAccepted', 'marriageIntentConfirmed']
@@ -73,10 +77,10 @@ function AuthForm({ mode }: { mode: 'signup' | 'login' }) {
     if (resend && secondsLeft > 0) return
     void run(async () => {
       const address = email.trim()
-      const delay = isSignup && !resend
+      const result = isSignup && !resend
         ? await postAuth('signup', { email: address, consentAccepted, marriageIntentConfirmed, consentVersion: CONSENT_VERSION })
         : await postAuth(isSignup ? 'resend-otp' : 'login', { email: address })
-      const wait = delay > 0 ? delay : 60
+      const wait = result.retryAfter > 0 ? result.retryAfter : 60
       setResendUntil(Date.now() + wait * 1000)
       setSecondsLeft(wait)
       setEmail(address)
@@ -90,32 +94,60 @@ function AuthForm({ mode }: { mode: 'signup' | 'login' }) {
   function verify(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     void run(async () => {
-      await postAuth(isSignup ? 'verify-otp' : 'login/verify-otp', { email, code })
+      const result = step === 'authenticator'
+        ? await postAuth('admin/verify-totp', { code })
+        : await postAuth(isSignup ? 'verify-otp' : 'login/verify-otp', { email, code })
       setCode('')
       if (isSignup) {
-        setStep('verified')
-      } else if (await readSession()) {
-        window.location.replace('/account')
+        window.location.replace('/profile')
+      } else if (result.needsAuthenticator) {
+        setStep('authenticator')
       } else {
+        const session = await readSession()
+        if (session) {
+          window.location.replace(await landingPage(session))
+          return
+        }
         setStep('email')
         setError('Your session could not be saved. Allow cookies and request a new code.')
       }
     }, 'code')
   }
 
-  if (step === 'verified') {
+  if (step === 'authenticator') {
     return (
       <>
-        <h1 id="page-title">Email verified</h1>
-        <p>Your account is ready. Sign in with a new code to continue.</p>
-        <a className="primary-link" href="/login">Continue to sign in</a>
+        <h1 id="page-title">Admin verification</h1>
+        <form onSubmit={verify} aria-busy={busy}>
+          <p>Enter the current six-digit code from your authenticator app.</p>
+          <label htmlFor="admin-code">Authenticator code</label>
+          <input ref={codeInput} id="admin-code" inputMode="numeric" autoComplete="one-time-code"
+            pattern="[0-9]{6}" required readOnly={busy} value={code}
+            onChange={event => { setCode(event.target.value.replace(/\s/g, '')); clearMessages() }}
+            aria-invalid={Boolean(fieldErrors.code)} aria-describedby={fieldErrors.code ? 'admin-code-error' : undefined} />
+          {fieldErrors.code && <p id="admin-code-error" className="error" role="alert">{fieldErrors.code}</p>}
+          <button disabled={busy}>Verify administrator</button>
+        </form>
+        {error && <p className="error" role="alert">{error}</p>}
+        {!isSignup && new URLSearchParams(window.location.search).get('account') === 'deleted' &&
+        <p className="erasure-notice" role="status">Your account was deleted. Any remaining photo copies are queued for removal.</p>}
+      <p className="switch-page"><a href="/login">Start sign-in again</a></p>
       </>
     )
   }
 
   return (
     <>
-      <h1 id="page-title">{step === 'code' ? 'Check your email' : isSignup ? 'Create your account' : 'Sign in'}</h1>
+      <h1 id="page-title">{step === 'code'
+        ? (isSignup ? 'Enter your signup code' : 'Enter your login code')
+        : (isSignup ? 'Create your account' : 'Sign in')}</h1>
+      {!isSignup && new URLSearchParams(window.location.search).get('account') === 'deleted' &&
+        <p className="erasure-notice" role="status">Your account was deleted. Any remaining photo copies are queued for removal.</p>}
+      <p className="switch-page">
+        {isSignup
+          ? <>Already verified your email? <a href="/login">Sign in</a>.</>
+          : <>First time here? <a href="/signup">Create an account</a> to get your signup code.</>}
+      </p>
       {step === 'email' ? (
         <form onSubmit={requestCode} aria-busy={busy}>
           <p>{isSignup ? 'Enter your email to create an account.' : 'Enter the email address you verified during signup.'}</p>
@@ -128,6 +160,8 @@ function AuthForm({ mode }: { mode: 'signup' | 'login' }) {
             <fieldset className="signup-confirmations">
               <legend>Before you sign up</legend>
               <p id="signup-notice">We use your email to verify your account and sign you in. We save your signup IP and keep access logs for security.</p>
+              <p>Read the <a href="/privacy" target="_blank" rel="noopener">Privacy policy</a> and{' '}
+                <a href="/terms" target="_blank" rel="noopener">Terms of use</a> before you continue.</p>
               <label className="checkbox-row">
                 <input type="checkbox" required disabled={busy} checked={consentAccepted}
                   onChange={(event) => { setConsentAccepted(event.target.checked); clearMessages() }}
@@ -146,12 +180,15 @@ function AuthForm({ mode }: { mode: 'signup' | 'login' }) {
               {fieldErrors.marriageIntentConfirmed && <p id="intent-error" className="error" role="alert">{fieldErrors.marriageIntentConfirmed}</p>}
             </fieldset>
           )}
-          <button disabled={busy}>{busy ? 'Sending…' : isSignup ? 'Send verification code' : 'Send login code'}</button>
+          <button disabled={busy}>{busy ? 'Sending…' : isSignup ? 'Send signup code' : 'Send login code'}</button>
         </form>
       ) : (
         <form onSubmit={verify} aria-busy={busy}>
-          <p>If eligible, you’ll receive a six-digit {isSignup ? 'verification' : 'login'} code at <strong>{email}</strong>. It expires in 10 minutes. Check the recipient and use the newest email.</p>
-          {!isSignup && <p>New email address? <a href="/signup">Create and verify an account</a> before signing in.</p>}
+          <p>
+            {isSignup ? 'For a pending signup, look for ' : 'For an already verified email address, look for '}
+            <strong>{isSignup ? 'Your Matrimony verification code' : 'Your Matrimony login code'}</strong>
+            {' addressed to '}<strong>{email}</strong>. Use the newest code within 10 minutes.
+          </p>
           <label htmlFor="code">{isSignup ? 'Verification code' : 'Login code'}</label>
           <input ref={codeInput} id="code" type="text" inputMode="numeric" autoComplete="one-time-code"
             pattern="[0-9]{6}" required readOnly={busy}
@@ -179,10 +216,6 @@ function AuthForm({ mode }: { mode: 'signup' | 'login' }) {
       )}
       {error && <p className="error" role="alert">{error}</p>}
       {notice && <p role="status">{notice}</p>}
-      <p className="switch-page">
-        {isSignup ? 'Already have an account? ' : 'New to Matrimony? '}
-        <a href={isSignup ? '/login' : '/signup'}>{isSignup ? 'Sign in' : 'Create an account'}</a>
-      </p>
     </>
   )
 }

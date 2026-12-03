@@ -26,15 +26,18 @@
   border-bottom: 1px solid var(--line);
   background: var(--paper);
 }
-.site-header nav { display: flex; flex-wrap: wrap; gap: .75rem; }
+.site-header nav { display: flex; align-items: center; flex-wrap: wrap; gap: .75rem; }
 .site-header a { text-decoration: none; }
 .site-header a:hover, .site-header [aria-current="page"] { text-decoration: underline; }
+.site-header .nav-signout { min-height: 0; padding: 0; border: 0; background: transparent; color: var(--accent); }
+.site-header .nav-signout:hover { text-decoration: underline; }
 .brand { color: var(--accent); font: 700 1.35rem/1.2 Georgia, serif; }
 .switch-page { margin: 1.3rem 0 0; color: var(--muted); }
 h1 { margin: .55rem 0 1rem; font: 2.35rem/1.1 Georgia, serif; }
 p, dd { overflow-wrap: anywhere; }
 form, .account-panel { display: grid; gap: .6rem; }
 form p, .account-panel p { margin: 0 0 .5rem; }
+.account-panel h2 { margin: .15rem 0 0; font-size: 1.1rem; color: var(--accent); }
 label { font-weight: 600; }
 
 input {

@@ -88,11 +88,12 @@ class EmailOtpService {
     }
 
     @Transactional
-    public boolean verify(String email, String code) {
-        var account = consume(email, code, Purpose.SIGNUP);
-        account.ifPresent(verified -> jdbc.sql("UPDATE accounts SET status = 'ACTIVE' WHERE id = :id")
-                .param("id", verified.id()).update());
-        return account.isPresent();
+    public Optional<UUID> verifySignup(String email, String code) {
+        return consume(email, code, Purpose.SIGNUP).map(account -> {
+            jdbc.sql("UPDATE accounts SET status = 'ACTIVE' WHERE id = :id")
+                    .param("id", account.id()).update();
+            return account.id();
+        });
     }
 
     @Transactional
@@ -146,7 +147,8 @@ class EmailOtpService {
                 .param("status", purpose == Purpose.SIGNUP ? "PENDING" : "ACTIVE")
                 .query((rs, row) -> new Account(rs.getObject("id", UUID.class),
                         rs.getString("role"), rs.getString("email_encrypted")))
-                .optional();
+                .optional()
+                .filter(account -> purpose == Purpose.LOGIN || "MEMBER".equals(account.role()));
     }
 
     private Optional<Otp> findOtp(UUID id, Purpose purpose) {

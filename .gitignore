@@ -1,3 +1,6 @@
 
 # Local HTTP access logs (including IDE runs from the repository root)
 /logs/
+
+# Local security scan reports
+/reports/security/

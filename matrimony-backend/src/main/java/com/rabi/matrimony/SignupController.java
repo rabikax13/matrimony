@@ -1,6 +1,7 @@
 package com.rabi.matrimony;
 
 import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
 import jakarta.validation.Valid;
 import org.springframework.http.ResponseEntity;
 
@@ -20,10 +21,12 @@ class SignupController {
 
     private final SignupService signupService;
     private final EmailOtpService otpService;
+    private final AccountSessionService sessions;
 
-    SignupController(SignupService signupService, EmailOtpService otpService) {
+    SignupController(SignupService signupService, EmailOtpService otpService, AccountSessionService sessions) {
         this.signupService = signupService;
         this.otpService = otpService;
+        this.sessions = sessions;
     }
 
     @PostMapping(RESEND_PATH)
@@ -33,11 +36,14 @@ class SignupController {
     }
 
     @PostMapping(VERIFY_PATH)
-    ResponseEntity<ApiError> verify(@Valid @RequestBody VerifyEmailOtpRequest request) {
-        if (otpService.verify(request.email(), request.code())) {
-            return ResponseEntity.noContent().build();
+    ResponseEntity<ApiError> verify(@Valid @RequestBody VerifyEmailOtpRequest request,
+                                    HttpServletRequest httpRequest, HttpServletResponse httpResponse) {
+        var accountId = otpService.verifySignup(request.email(), request.code());
+        if (accountId.isEmpty()) {
+            return invalidOtp();
         }
-        return invalidOtp();
+        sessions.open(accountId.get(), "MEMBER", httpRequest, httpResponse);
+        return ResponseEntity.noContent().build();
     }
 
     static ResponseEntity<ApiError> invalidOtp() {

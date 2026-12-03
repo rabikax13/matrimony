@@ -11,6 +11,8 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.mockito.ArgumentCaptor;
 
 import java.net.CookieManager;
+import java.nio.charset.StandardCharsets;
+import java.time.Instant;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -22,7 +24,11 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 
-@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = {
+        "app.admin.totp-secrets=00000000-0000-0000-0000-000000000029=GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ",
+        "app.auth.rate-limit.send-per-minute=100",
+        "app.auth.rate-limit.verify-per-minute=100"
+})
 class SignupIntegrationTest {
 
     @LocalServerPort
@@ -49,8 +55,8 @@ class SignupIntegrationTest {
 
             String email = "signup-" + UUID.randomUUID() + "@example.com";
             String hash = crypto.hashForLookup(email);
-            var missingConsent = post(client, SignupController.SIGNUP_PATH,
-                    "{\"email\":\"" + email + "\"}");
+            var missingConsent = postWithCsrf(client, SignupController.SIGNUP_PATH,
+                    "{\"email\":\"" + email + "\"}", csrf(client));
             assertEquals(400, missingConsent.statusCode());
             var errors = json(missingConsent.body()).path("fieldErrors");
             assertEquals("Accept the data-use notice to continue", errors.path("consentAccepted").get(0).asString());
@@ -89,8 +95,8 @@ class SignupIntegrationTest {
                 assertEquals(202, postSignup(client, email.toUpperCase(Locale.ROOT)).statusCode());
                 assertEquals(accountsBeforeRetry, accountCount());
 
-                assertEquals(202, post(client, SignupController.RESEND_PATH,
-                        "{\"email\":\"" + email + "\"}").statusCode());
+                assertEquals(202, postWithCsrf(client, SignupController.RESEND_PATH,
+                        "{\"email\":\"" + email + "\"}", csrf(client)).statusCode());
                 String code = lastCode(1, email);
                 String storedHash = jdbc.sql("SELECT code_hash FROM email_otps WHERE account_id = :id")
                         .param("id", accountId).query(String.class).single();
@@ -112,14 +118,36 @@ class SignupIntegrationTest {
                 String resentCode = lastCode(2, email);
                 assertNotEquals(code, resentCode);
                 assertEquals(400, verifyCode(client, email, code).statusCode());
-                assertEquals(204, verifyCode(client, email, resentCode).statusCode());
-                assertEquals(400, verifyCode(client, email, resentCode).statusCode());
+                String signupVerification = "{\"email\":\"" + email + "\",\"code\":\"" + resentCode + "\"}";
+                assertEquals(403, post(client, SignupController.VERIFY_PATH, signupVerification).statusCode());
+                assertEquals(401, get(client, LoginController.SESSION_PATH).statusCode());
+
+                var signupCsrf = csrf(client);
+                String signupSession = cookies.getCookieStore().getCookies().getFirst().getValue();
+                var verifiedSignup = postWithCsrf(client, SignupController.VERIFY_PATH, signupVerification, signupCsrf);
+                assertEquals(204, verifiedSignup.statusCode());
+                assertNotEquals(signupSession, cookies.getCookieStore().getCookies().getFirst().getValue());
+                assertTrue(verifiedSignup.headers().allValues("set-cookie").stream()
+                        .anyMatch(header -> header.contains("HttpOnly") && header.contains("SameSite=Lax")));
+
+                var newMemberSession = get(client, LoginController.SESSION_PATH);
+                assertEquals(200, newMemberSession.statusCode());
+                assertEquals(accountId.toString(), json(newMemberSession.body()).path("accountId").asString());
+                assertEquals("MEMBER", json(newMemberSession.body()).path("role").asString());
+                // A new member can reach profile setup before they have created a profile.
+                var emptyProfile = get(client, ProfileController.PROFILE_PATH);
+                assertEquals(404, emptyProfile.statusCode());
+                assertEquals("PROFILE_NOT_FOUND", json(emptyProfile.body()).path("code").asString());
+                assertEquals(403, get(client, LoginController.ADMIN_SESSION_PATH).statusCode());
                 assertEquals("ACTIVE", jdbc.sql("SELECT status FROM accounts WHERE id = :id")
                         .param("id", accountId).query(String.class).single());
                 assertEquals(0L, jdbc.sql("SELECT count(*) FROM email_otps WHERE account_id = :id")
                         .param("id", accountId).query(Long.class).single());
 
+                assertEquals(204, postWithCsrf(client, LoginController.LOGOUT_PATH, "", csrf(client)).statusCode());
+                assertEquals(400, verifyCode(client, email, resentCode).statusCode());
                 assertEquals(401, get(client, LoginController.SESSION_PATH).statusCode());
+
                 String emailJson = "{\"email\":\"" + email + "\"}";
                 assertEquals(403, post(client, LoginController.LOGIN_PATH, emailJson).statusCode());
 
@@ -156,12 +184,10 @@ class SignupIntegrationTest {
                 assertEquals(202, postWithCsrf(client, LoginController.LOGIN_PATH, emailJson, adminCsrf).statusCode());
                 String adminCode = lastCode(4, email);
                 String adminJson = "{\"email\":\"" + email + "\",\"code\":\"" + adminCode + "\"}";
-                assertEquals(204, postWithCsrf(client, LoginController.VERIFY_PATH, adminJson, adminCsrf).statusCode());
-
-                var admin = get(client, LoginController.ADMIN_SESSION_PATH);
-                assertEquals(200, admin.statusCode());
-                assertEquals("ADMIN", json(admin.body()).path("role").asString());
-                assertEquals(accountId.toString(), json(admin.body()).path("accountId").asString());
+                var unenrolled = postWithCsrf(client, LoginController.VERIFY_PATH, adminJson, adminCsrf);
+                assertEquals(403, unenrolled.statusCode());
+                assertEquals("ADMIN_TOTP_NOT_CONFIGURED", json(unenrolled.body()).path("code").asString());
+                assertEquals(401, get(client, LoginController.ADMIN_SESSION_PATH).statusCode());
             } finally {
                 if (accountId != null) {
                     jdbc.sql("DELETE FROM account_private WHERE account_id = :id")
@@ -173,15 +199,64 @@ class SignupIntegrationTest {
         }
     }
 
+    @Test
+    void adminRequiresBothFactorsAndCannotReuseAnAuthenticatorStep() throws Exception {
+        UUID adminId = UUID.fromString("00000000-0000-0000-0000-000000000029");
+        String email = "admin-" + UUID.randomUUID() + "@example.com";
+        String emailJson = "{\"email\":\"" + email + "\"}";
+        byte[] secret = "12345678901234567890".getBytes(StandardCharsets.US_ASCII);
+        assertEquals("287082", AdminTotp.codeForStep(secret, 59 / 30));
+        jdbc.sql("INSERT INTO accounts (id, role, status) VALUES (:id, 'ADMIN', 'ACTIVE')")
+                .param("id", adminId).update();
+        jdbc.sql("""
+                INSERT INTO account_private (account_id, email_encrypted, email_hash) VALUES (:id, :email, :hash)
+                """).param("id", adminId).param("email", crypto.encrypt(email))
+                .param("hash", crypto.hashForLookup(email)).update();
+
+        try (var client = HttpClient.newBuilder().cookieHandler(new CookieManager()).build()) {
+            startAdminChallenge(client, email, emailJson, 1);
+            assertEquals(401, get(client, LoginController.ADMIN_SESSION_PATH).statusCode());
+            var token = csrf(client);
+            var code = AdminTotp.codeForStep(secret, Instant.now().getEpochSecond() / 30);
+            String codeJson = "{\"code\":\"" + code + "\"}";
+            assertEquals(403, post(client, LoginController.ADMIN_VERIFY_PATH, codeJson).statusCode());
+            assertEquals(204, postWithCsrf(client, LoginController.ADMIN_VERIFY_PATH, codeJson, token).statusCode());
+            var session = get(client, LoginController.ADMIN_SESSION_PATH);
+            assertEquals(200, session.statusCode());
+            assertEquals("ADMIN", json(session.body()).path("role").asString());
+            assertEquals(204, postWithCsrf(client, LoginController.LOGOUT_PATH, "", csrf(client)).statusCode());
+
+            startAdminChallenge(client, email, emailJson, 2);
+            assertEquals(400, postWithCsrf(client, LoginController.ADMIN_VERIFY_PATH, codeJson, csrf(client)).statusCode());
+            assertEquals(401, get(client, LoginController.ADMIN_SESSION_PATH).statusCode());
+            assertEquals(2L, jdbc.sql("SELECT count(*) FROM admin_audit_log WHERE admin_account_id = :id")
+                    .param("id", adminId).query(Long.class).single());
+        } finally {
+            jdbc.sql("DELETE FROM admin_audit_log WHERE admin_account_id = :id").param("id", adminId).update();
+            jdbc.sql("DELETE FROM account_private WHERE account_id = :id").param("id", adminId).update();
+            jdbc.sql("DELETE FROM accounts WHERE id = :id").param("id", adminId).update();
+        }
+    }
+
+    private void startAdminChallenge(HttpClient client, String email, String emailJson, int deliveries) throws Exception {
+        var token = csrf(client);
+        assertEquals(202, postWithCsrf(client, LoginController.LOGIN_PATH, emailJson, token).statusCode());
+        String emailCode = lastCode(deliveries, email);
+        String verification = "{\"email\":\"" + email + "\",\"code\":\"" + emailCode + "\"}";
+        var step = postWithCsrf(client, LoginController.VERIFY_PATH, verification, token);
+        assertEquals(202, step.statusCode());
+        assertEquals("ADMIN_TOTP", json(step.body()).path("next").asString());
+    }
+
     private HttpResponse<String> postSignup(HttpClient client, String email) throws Exception {
-        return post(client, SignupController.SIGNUP_PATH, """
+        return postWithCsrf(client, SignupController.SIGNUP_PATH, """
                 {"email":"%s","consentAccepted":true,"marriageIntentConfirmed":true,"consentVersion":"signup-v1"}
-                """.formatted(email));
+                """.formatted(email), csrf(client));
     }
 
     private HttpResponse<String> verifyCode(HttpClient client, String email, String code) throws Exception {
-        return post(client, SignupController.VERIFY_PATH,
-                "{\"email\":\"" + email + "\",\"code\":\"" + code + "\"}");
+        return postWithCsrf(client, SignupController.VERIFY_PATH,
+                "{\"email\":\"" + email + "\",\"code\":\"" + code + "\"}", csrf(client));
     }
 
     private HttpResponse<String> post(HttpClient client, String path, String json) throws Exception {
@@ -213,6 +288,7 @@ class SignupIntegrationTest {
         var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + path))
                 .header("Content-Type", "application/json")
                 .header(csrf.path("headerName").asString(), csrf.path("token").asString())
+                .header("X-Forwarded-For", "192.0.2.45")
                 .POST(HttpRequest.BodyPublishers.ofString(body))
                 .build();
         return client.send(request, HttpResponse.BodyHandlers.ofString());
