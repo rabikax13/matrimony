@@ -1,13 +1,21 @@
 package com.rabi.matrimony;
 
+import org.springframework.dao.DataAccessResourceFailureException;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
-import org.springframework.mail.MailException;
+import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
+import org.springframework.mail.MailException;
+import org.springframework.orm.jpa.JpaSystemException;
+import org.springframework.transaction.CannotCreateTransactionException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.multipart.MaxUploadSizeExceededException;
+import org.springframework.web.multipart.support.MissingServletRequestPartException;
 
+import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -27,10 +35,58 @@ public class ApiExceptionHandler {
         return new ApiError("VALIDATION_FAILED", "Check the submitted fields.", fieldErrors);
     }
 
+    @ExceptionHandler(RateLimitExceeded.class)
+    public ResponseEntity<ApiError> handleRateLimit(RateLimitExceeded exception) {
+        return ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS)
+                .header(HttpHeaders.RETRY_AFTER, Long.toString(exception.retryAfter()))
+                .body(new ApiError("RATE_LIMITED", "Too many requests. Wait and try again.", Map.of()));
+    }
+
+    @ExceptionHandler(PhotoUploadException.class)
+    public ResponseEntity<ApiError> handlePhotoFailure(PhotoUploadException failure) {
+        return ResponseEntity.status(failure.status()).body(failure.error());
+    }
+
+    @ExceptionHandler(MaxUploadSizeExceededException.class)
+    public ResponseEntity<ApiError> handleUploadSize() {
+        return handlePhotoFailure(PhotoUploadException.tooLarge());
+    }
+
+    @ExceptionHandler(MissingServletRequestPartException.class)
+    @ResponseStatus(HttpStatus.BAD_REQUEST)
+    public ApiError handleMissingPart(MissingServletRequestPartException failure) {
+        return new ApiError("MISSING_REQUEST_PART", "Check the submitted fields.",
+                Map.of(failure.getRequestPartName(), List.of("This part is required.")));
+    }
+
+    @ExceptionHandler(ProfileService.ProfileFailure.class)
+    public ResponseEntity<ApiError> handleProfileFailure(ProfileService.ProfileFailure failure) {
+        return ResponseEntity.status(failure.status).body(failure.error);
+    }
+
     @ExceptionHandler(MailException.class)
     @ResponseStatus(HttpStatus.SERVICE_UNAVAILABLE)
     public ApiError handleMailFailure() {
         return new ApiError("MAIL_UNAVAILABLE", "Email delivery is temporarily unavailable.", Map.of());
+    }
+
+    @ExceptionHandler({DataAccessResourceFailureException.class, CannotCreateTransactionException.class})
+    @ResponseStatus(HttpStatus.SERVICE_UNAVAILABLE)
+    public ApiError handleDatabaseUnavailable() {
+        return new ApiError("DATABASE_UNAVAILABLE",
+                "The app could not connect to PostgreSQL. Check that the database is running, then try again.", Map.of());
+    }
+
+    @ExceptionHandler(JpaSystemException.class)
+    public ResponseEntity<ApiError> handleJpaConnectionFailure(JpaSystemException failure) {
+        if (failure.getMostSpecificCause() instanceof SQLException sql) {
+            String state = sql.getSQLState();
+            if ((state != null && (state.startsWith("08") || state.equals("57P01")))
+                    || "Connection is closed".equals(sql.getMessage())) {
+                return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).body(handleDatabaseUnavailable());
+            }
+        }
+        throw failure;
     }
 
     @ExceptionHandler(HttpMessageNotReadableException.class)

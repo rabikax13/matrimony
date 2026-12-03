@@ -12,25 +12,26 @@ class SignupService {
     private final JdbcClient jdbc;
     private final EmailCryptoService emailCrypto;
 
-    private final SignupOtpService otpService;
+    private final EmailOtpService otpService;
 
-    SignupService(JdbcClient jdbc, EmailCryptoService emailCrypto, SignupOtpService otpService) {
+    SignupService(JdbcClient jdbc, EmailCryptoService emailCrypto, EmailOtpService otpService) {
         this.jdbc = jdbc;
         this.emailCrypto = emailCrypto;
         this.otpService = otpService;
     }
 
     @Transactional
-    public void registerPendingMember(String email) {
+    public void registerPendingMember(String email, String consentVersion, String signupIp) {
         UUID accountId = UUID.randomUUID();
         String encryptedEmail = emailCrypto.encrypt(email);
         String emailHash = emailCrypto.hashForLookup(email);
 
         jdbc.sql("""
-                INSERT INTO accounts (id, role, status)
-                VALUES (:id, 'MEMBER', 'PENDING')
+                INSERT INTO accounts (id, role, status, signup_ip)
+                VALUES (:id, 'MEMBER', 'PENDING', CAST(:signupIp AS inet))
                 """)
                 .param("id", accountId)
+                .param("signupIp", signupIp)
                 .update();
 
         int inserted = jdbc.sql("""
@@ -46,6 +47,13 @@ class SignupService {
         if (inserted == 0) {
             throw new EmailAlreadyRegisteredException();
         }
+        jdbc.sql("""
+                INSERT INTO consents (account_id, consent_version, consent_accepted, marriage_intent_confirmed)
+                VALUES (:id, :consentVersion, true, true)
+                """)
+                .param("id", accountId)
+                .param("consentVersion", consentVersion)
+                .update();
         otpService.send(email);
     }
 

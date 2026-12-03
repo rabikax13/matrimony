@@ -43,6 +43,14 @@ public class EmailCryptoService {
     }
 
     public String encrypt(String email) {
+        return encryptPrivateValue(normalize(email));
+    }
+
+    String encryptContactNumber(String number) {
+        return encryptPrivateValue(number);
+    }
+
+    private String encryptPrivateValue(String value) {
         byte[] iv = new byte[IV_BYTES];
         random.nextBytes(iv);
 
@@ -50,7 +58,7 @@ public class EmailCryptoService {
             Cipher cipher = Cipher.getInstance(ENCRYPTION_ALGORITHM);
             cipher.init(Cipher.ENCRYPT_MODE, encryptionKey, new GCMParameterSpec(TAG_BITS, iv));
 
-            byte[] plaintext = normalize(email).getBytes(StandardCharsets.UTF_8);
+            byte[] plaintext = value.getBytes(StandardCharsets.UTF_8);
             byte[] ciphertextWithTag = cipher.doFinal(plaintext);
             byte[] storedValue = ByteBuffer.allocate(iv.length + ciphertextWithTag.length)
                     .put(iv)
@@ -59,7 +67,7 @@ public class EmailCryptoService {
 
             return Base64.getEncoder().encodeToString(storedValue);
         } catch (GeneralSecurityException e) {
-            throw new IllegalStateException("Could not encrypt email", e);
+            throw new IllegalStateException("Could not encrypt private account information", e);
         }
     }
 
@@ -90,6 +98,14 @@ public class EmailCryptoService {
 
     String hashSignupCode(java.util.UUID accountId, String code) {
         return hmac("signup-otp:" + accountId + ":" + code);
+    }
+
+    String hashLoginCode(java.util.UUID accountId, String code) {
+        return hmac("login-otp:" + accountId + ":" + code);
+    }
+
+    String signPhotoLink(String value) {
+        return hmac("photo-link:" + value);
     }
 
     private String hmac(String input) {

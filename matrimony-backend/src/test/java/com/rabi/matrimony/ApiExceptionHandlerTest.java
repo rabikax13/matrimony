@@ -3,10 +3,14 @@ package com.rabi.matrimony;
 import jakarta.validation.Valid;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.MediaType;
+import org.springframework.jdbc.CannotGetJdbcConnectionException;
+import org.springframework.orm.jpa.JpaSystemException;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RestController;
+
+import java.sql.SQLException;
 
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -52,10 +56,36 @@ class ApiExceptionHandlerTest {
                 .andExpect(jsonPath("$.fieldErrors").isEmpty());
     }
 
+    @Test
+    void returnsAnActionableErrorWhenPostgreSqlIsUnavailable() throws Exception {
+        mvc.perform(post("/test/database"))
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(jsonPath("$.code").value("DATABASE_UNAVAILABLE"))
+                .andExpect(jsonPath("$.message").value(
+                        "The app could not connect to PostgreSQL. Check that the database is running, then try again."));
+    }
+
+    @Test
+    void returnsTheSameErrorWhenTheDatabaseConnectionClosesMidRequest() throws Exception {
+        mvc.perform(post("/test/database-closed"))
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(jsonPath("$.code").value("DATABASE_UNAVAILABLE"));
+    }
+
     @RestController
     static class ValidationTestController {
         @PostMapping("/test/signup")
         void signup(@Valid @RequestBody SignupRequest request) {
+        }
+
+        @PostMapping("/test/database")
+        void database() {
+            throw new CannotGetJdbcConnectionException("Test database is offline");
+        }
+
+        @PostMapping("/test/database-closed")
+        void closedConnection() {
+            throw new JpaSystemException(new IllegalStateException("Rollback failed", new SQLException("Connection is closed")));
         }
     }
 }

@@ -1,14 +1,14 @@
 package com.rabi.matrimony;
 
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
 import jakarta.validation.Valid;
-import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 
 import java.util.List;
 import java.util.Map;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
-import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
 @RestController
@@ -20,36 +20,52 @@ class SignupController {
     static final String VERIFY_PATH = "/api/auth/verify-otp";
 
     private final SignupService signupService;
-    private final SignupOtpService otpService;
+    private final EmailOtpService otpService;
+    private final AccountSessionService sessions;
 
-    SignupController(SignupService signupService, SignupOtpService otpService) {
+    SignupController(SignupService signupService, EmailOtpService otpService, AccountSessionService sessions) {
         this.signupService = signupService;
         this.otpService = otpService;
+        this.sessions = sessions;
     }
 
     @PostMapping(RESEND_PATH)
-    @ResponseStatus(HttpStatus.ACCEPTED)
-    void resend(@Valid @RequestBody SignupRequest request) {
+    ResponseEntity<Void> resend(@Valid @RequestBody EmailRequest request) {
         otpService.send(request.getEmail());
+        return codeRequestAccepted();
     }
 
     @PostMapping(VERIFY_PATH)
-    ResponseEntity<ApiError> verify(@Valid @RequestBody VerifySignupOtpRequest request) {
-        if (otpService.verify(request.email(), request.code())) {
-            return ResponseEntity.noContent().build();
+    ResponseEntity<ApiError> verify(@Valid @RequestBody VerifyEmailOtpRequest request,
+                                    HttpServletRequest httpRequest, HttpServletResponse httpResponse) {
+        var accountId = otpService.verifySignup(request.email(), request.code());
+        if (accountId.isEmpty()) {
+            return invalidOtp();
         }
+        sessions.open(accountId.get(), "MEMBER", httpRequest, httpResponse);
+        return ResponseEntity.noContent().build();
+    }
+
+    static ResponseEntity<ApiError> invalidOtp() {
         return ResponseEntity.badRequest().body(new ApiError("INVALID_OTP",
                 "The verification code could not be accepted.",
-                Map.of("code", List.of("Check the code or request a new one."))));
+                Map.of("code", List.of("Use the latest code for this email. Expired codes and codes with five failed attempts require a new code."))));
     }
 
     @PostMapping(SIGNUP_PATH)
-    @ResponseStatus(HttpStatus.ACCEPTED)
-    void signup(@Valid @RequestBody SignupRequest request) {
+    ResponseEntity<Void> signup(@Valid @RequestBody SignupRequest request, HttpServletRequest httpRequest) {
         try {
-            signupService.registerPendingMember(request.getEmail());
+            signupService.registerPendingMember(request.getEmail(), request.getConsentVersion(), httpRequest.getRemoteAddr());
         } catch (SignupService.EmailAlreadyRegisteredException ignored) {
-            // Use the same response for new and existing addresses.
+            // Resume pending signups after the cooldown. Active accounts receive the same response.
+            otpService.send(request.getEmail());
         }
+        return codeRequestAccepted();
+    }
+
+    static ResponseEntity<Void> codeRequestAccepted() {
+        return ResponseEntity.accepted()
+                .header("Retry-After", Integer.toString(EmailOtpService.RESEND_SECONDS))
+                .build();
     }
 }

@@ -1,0 +1,64 @@
+env:
+  contexts:
+    - name: Matrimony local
+      urls:
+        - "${MATRIMONY_ZAP_TARGET}"
+  parameters:
+    failOnError: true
+    failOnWarning: true
+    continueOnFailure: false
+    progressToStdout: true
+    maxDuration: 180
+
+jobs:
+  - type: passiveScan-config
+    parameters:
+      scanOnlyInScope: true
+
+  - type: requestor
+    requests:
+      - url: "${MATRIMONY_ZAP_TARGET}/"
+        method: GET
+        responseCode: 200
+      - url: "${MATRIMONY_ZAP_TARGET}/signup"
+        method: GET
+        responseCode: 200
+      - url: "${MATRIMONY_ZAP_TARGET}/login"
+        method: GET
+        responseCode: 200
+      - url: "${MATRIMONY_ZAP_TARGET}/privacy"
+        method: GET
+        responseCode: 200
+      - url: "${MATRIMONY_ZAP_TARGET}/terms"
+        method: GET
+        responseCode: 200
+      - url: "${MATRIMONY_ZAP_TARGET}/grievance"
+        method: GET
+        responseCode: 200
+      - url: "${MATRIMONY_ZAP_TARGET}/api/auth/csrf"
+        method: GET
+        responseCode: 200
+      - url: "${MATRIMONY_ZAP_TARGET}/api/auth/session"
+        method: GET
+        responseCode: 401
+      - url: "${MATRIMONY_ZAP_TARGET}/api/search"
+        method: GET
+        responseCode: 401
+
+  - type: passiveScan-wait
+    parameters:
+      maxDuration: 2
+
+  - type: report
+    parameters:
+      template: risk-confidence-html
+      reportDir: "${MATRIMONY_ZAP_REPORT_DIR}"
+      reportFile: zap-report.html
+      reportTitle: Matrimony passive security scan
+
+  - type: report
+    parameters:
+      template: traditional-json
+      reportDir: "${MATRIMONY_ZAP_REPORT_DIR}"
+      reportFile: zap-report.json
+      reportTitle: Matrimony passive security scan

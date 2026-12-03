@@ -1,0 +1,38 @@
+.safety-actions { display: grid; gap: .5rem; margin-top: 1.15rem; }
+.safety-actions p { margin: 0; }
+.safety-buttons { display: flex; flex-wrap: wrap; gap: .65rem; }
+.safety-buttons .safety-danger { color: var(--danger); border-color: currentColor; }
+
+.safety-dialog {
+  width: min(30rem, calc(100% - 2rem));
+  padding: clamp(1rem, 4vw, 1.6rem);
+  color: var(--ink);
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: .75rem;
+}
+.safety-dialog::backdrop { background: rgb(36 21 26 / .55); }
+.safety-dialog h2 { margin: 0; overflow-wrap: anywhere; }
+.safety-dialog fieldset { display: grid; gap: .75rem; padding: 0; margin: 0; border: 0; }
+.safety-dialog label { display: grid; gap: .3rem; }
+.safety-dialog select {
+  width: 100%;
+  min-height: 2.9rem;
+  padding: .5rem .7rem;
+  color: var(--ink);
+  border: 1px solid #a38e85;
+  border-radius: .45rem;
+  background: #fff;
+  font: inherit;
+}
+
+.report-shell { width: min(100%, 56rem); }
+.report-tabs { display: flex; gap: 1rem; margin-bottom: 1rem; border-bottom: 1px solid var(--line); }
+.report-tabs a { padding: .45rem .7rem; text-decoration: none; }
+.report-tabs [aria-current="page"] { border-bottom: 2px solid var(--accent); font-weight: 700; }
+.report-list { display: grid; gap: .75rem; padding: 0; margin: 0; list-style: none; }
+.report-card { overflow-wrap: anywhere; }
+.report-card dl { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr)); gap: .65rem; }
+.report-card dl div { margin: 0; }
+.report-card dt { color: var(--muted); }
+.report-description { white-space: pre-wrap; }

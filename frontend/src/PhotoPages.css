@@ -1,0 +1,9 @@
+.photo-actions { display: flex; flex-wrap: wrap; gap: .6rem; margin-block: .85rem; }
+.photo-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr)); gap: 1rem; padding: 0; list-style: none; }
+.photo-grid li { min-width: 0; padding: .85rem; border: 1px solid var(--line); border-radius: .6rem; }
+.photo-grid img { display: block; width: 100%; max-height: 16rem; object-fit: contain; background: var(--canvas); }
+.photo-grid textarea { display: block; width: 100%; min-height: 3.5rem; font: inherit; }
+.photo-grid h3 { margin: 0 0 .5rem; }
+.audit-list { max-height: 21rem; overflow: auto; padding-left: 1.2rem; }
+.audit-list li { margin-bottom: .7rem; }
+.audit-list p { margin: .1rem 0; color: var(--muted); overflow-wrap: anywhere; }
