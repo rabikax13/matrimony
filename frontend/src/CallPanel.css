@@ -1,0 +1,54 @@
+.call-panel {
+  padding: 1rem;
+  margin-bottom: 1rem;
+  border: 1px solid var(--line);
+  border-radius: 0.65rem;
+  background: var(--canvas);
+}
+
+.call-panel h2 {
+  margin: 0;
+}
+
+.call-panel > p {
+  margin-block: 0.5rem;
+}
+
+.call-panel > .discovery-actions {
+  margin-top: 0.75rem;
+}
+
+.call-media-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+  gap: 0.75rem;
+}
+
+.call-video {
+  min-width: 0;
+}
+
+.call-video video {
+  display: block;
+  width: 100%;
+  aspect-ratio: 4 / 3;
+  object-fit: contain;
+  background: #30221f;
+  border-radius: 0.5rem;
+}
+
+.call-video p {
+  margin: 0.25rem 0;
+  color: var(--muted);
+  font-size: 0.875rem;
+}
+
+@media (max-width: 600px) {
+  .call-media-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .call-video + .call-video {
+    max-width: 8rem;
+  }
+}

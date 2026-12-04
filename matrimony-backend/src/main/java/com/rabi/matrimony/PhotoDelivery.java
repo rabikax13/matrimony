@@ -16,19 +16,38 @@ class PhotoDelivery {
     static final String CONTENT_PATH = "/api/photo-content";
     static final long LINK_SECONDS = 120;
 
+    private static final String READ_PHOTO = """
+            WITH eligible_viewer AS (
+                SELECT p.id FROM profiles p JOIN accounts a ON a.id = p.account_id
+                WHERE p.account_id = :viewer AND %s
+            )
+            SELECT photo.storage_key, photo.variants_ready, p.account_id = :viewer AS owns_photo
+            FROM photos photo JOIN profiles p ON p.id = photo.profile_id
+            JOIN accounts a ON a.id = p.account_id
+            WHERE photo.id = :photo AND a.status = 'ACTIVE' AND (
+                p.account_id = :viewer OR :admin OR (
+                    photo.approval_status = 'APPROVED' AND %s
+                    AND EXISTS (SELECT 1 FROM eligible_viewer v WHERE %s)
+                )
+            )
+            """.formatted(ApprovedMemberProfiles.APPROVED_ACTIVE_MEMBER,
+                ApprovedMemberProfiles.APPROVED_ACTIVE_MEMBER, MemberSafetyService.visiblePair("v.id", "p.id"));
+
     private final JdbcClient jdbc;
     private final EmailCryptoService crypto;
     private final PhotoObjectStorage storage;
     private final PhotoVariants variants;
     private final AdminAudit audit;
+    private final BillingService billing;
 
     PhotoDelivery(JdbcClient jdbc, EmailCryptoService crypto, PhotoObjectStorage storage,
-                  PhotoVariants variants, AdminAudit audit) {
+                  PhotoVariants variants, AdminAudit audit, BillingService billing) {
         this.jdbc = jdbc;
         this.crypto = crypto;
         this.storage = storage;
         this.variants = variants;
         this.audit = audit;
+        this.billing = billing;
     }
 
     List<Preview> memberPhotos(UUID owner) {
@@ -61,14 +80,12 @@ class PhotoDelivery {
             throw new PhotoUploadException(HttpStatus.FORBIDDEN, "PHOTO_LINK_INVALID", "This photo link is invalid.", false);
         }
 
-        var key = jdbc.sql("""
-                SELECT p.storage_key, p.variants_ready
-                FROM photos p JOIN profiles f ON f.id = p.profile_id
-                JOIN accounts a ON a.id = f.account_id
-                WHERE p.id = :photo AND (f.account_id = :viewer OR :admin) AND a.status = 'ACTIVE'
-                """).param("photo", photo).param("viewer", viewer).param("admin", admin)
+        var key = jdbc.sql(READ_PHOTO).param("photo", photo).param("viewer", viewer).param("admin", admin)
                 .query(StoredPhoto.class).optional().orElseThrow(() ->
                         new PhotoUploadException(HttpStatus.NOT_FOUND, "PHOTO_NOT_FOUND", "Photo unavailable.", false));
+        if (!admin && !key.ownsPhoto() && !billing.hasPlus(viewer)) {
+            throw BillingService.plusRequired("Matrimony Plus is required to view other members’ photos.");
+        }
         return key.variantsReady() ? storage.read(variant.key(key.storageKey()))
                 : variants.render(storage.read(key.storageKey()), variant).content();
     }
@@ -78,5 +95,5 @@ class PhotoDelivery {
     }
 
     record Preview(PhotoResponse photo, String previewUrl) {}
-    record StoredPhoto(String storageKey, boolean variantsReady) {}
+    record StoredPhoto(String storageKey, boolean variantsReady, boolean ownsPhoto) {}
 }

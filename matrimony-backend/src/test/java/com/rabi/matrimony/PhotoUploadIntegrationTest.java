@@ -114,6 +114,17 @@ class PhotoUploadIntegrationTest {
     }
 
     @Test
+    void rejectsAnInvisiblePngBeforeWritingToStorage() throws Exception {
+        var encoded = new ByteArrayOutputStream();
+        assertTrue(ImageIO.write(new BufferedImage(2, 2, BufferedImage.TYPE_INT_ARGB), "png", encoded));
+        mvc.perform(multipart(PATH).file(new MockMultipartFile("file", encoded.toByteArray()))
+                        .with(user(accountId.toString()).roles("MEMBER")).with(csrf()))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("PHOTO_TRANSPARENT"));
+        verifyNoInteractions(storage);
+    }
+
+    @Test
     void rejectsUnauthenticatedOversizedAndUnsupportedUploads() throws Exception {
         var fake = new MockMultipartFile("file", "photo.png", "image/png", "<svg/>".getBytes(StandardCharsets.UTF_8));
         mvc.perform(multipart(PATH).file(fake).with(csrf())).andExpect(status().isUnauthorized());

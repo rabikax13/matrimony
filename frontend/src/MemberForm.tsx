@@ -112,6 +112,7 @@ function MemberForm({ kind }: { kind: 'profile' | 'preferences' }) {
   const [values, setValues] = useState<Values>({})
   const [approvalStatus, setApprovalStatus] = useState<string | null>(null)
   const [reviewConfirmed, setReviewConfirmed] = useState(false)
+  const [moderationReason, setModerationReason] = useState<string | null>(null)
   const [detailsChanged, setDetailsChanged] = useState(false)
   const [needsReview, setNeedsReview] = useState(false)
   const [loading, setLoading] = useState(true)
@@ -147,6 +148,7 @@ function MemberForm({ kind }: { kind: 'profile' | 'preferences' }) {
             return
           }
           setApprovalStatus(String(profile.approvalStatus))
+          setModerationReason(typeof profile.moderationReason === 'string' ? profile.moderationReason : null)
         }
         const record = await readRecord(endpoint, controller.signal)
         if (controller.signal.aborted) return
@@ -155,6 +157,7 @@ function MemberForm({ kind }: { kind: 'profile' | 'preferences' }) {
           if (isProfile) {
             setApprovalStatus(String(record.approvalStatus))
             setReviewConfirmed(record.reviewConfirmed === true)
+            setModerationReason(typeof record.moderationReason === 'string' ? record.moderationReason : null)
           }
         }
       } catch (error) {
@@ -265,7 +268,8 @@ function MemberForm({ kind }: { kind: 'profile' | 'preferences' }) {
       } else {
         await saveDetails()
         const latest = await readProfileProgress().catch(() => null)
-        if (latest) setApprovalStatus(latest.approvalStatus)
+        setApprovalStatus(latest?.approvalStatus ?? null)
+        setModerationReason(latest?.moderationReason ?? null)
         setSaved(true)
       }
     } catch (error) {
@@ -357,13 +361,20 @@ function MemberForm({ kind }: { kind: 'profile' | 'preferences' }) {
         <h1 id="page-title" ref={savedHeading} tabIndex={-1}>{isProfile ? 'Profile saved' : 'Preferences saved'}</h1>
         {isProfile ? <a className="primary-link" href="/preferences">Set partner preferences</a>
           : approvalStatus === 'APPROVED' ? <>
+            <p>Your profile is live. A newly uploaded photo stays private until it passes review.</p>
             <a className="primary-link" href="/search">Search profiles</a>
             <a href="/interests">View interests</a>
           </> : <>
             <p>{approvalStatus === 'REJECTED'
               ? 'Review your profile and resubmit it before using Search and Interests.'
-              : 'Your profile is in the admin review queue. Search and Interests open after approval.'}</p>
-            <a className="primary-link" href="/account">View profile status</a>
+              : moderationReason === 'PHOTO_REQUIRED'
+                ? 'Upload a different photo to publish your profile.'
+                : moderationReason
+                  ? 'A moderator needs to check your submission before it appears in search.'
+                  : 'Open your account for the latest profile status.'}</p>
+            <a className="primary-link" href={moderationReason === 'PHOTO_REQUIRED' ? '/profile' : '/account'}>
+              {moderationReason === 'PHOTO_REQUIRED' ? 'Add a photo' : 'View profile status'}
+            </a>
           </>}
       </div>
     )
@@ -385,6 +396,10 @@ function MemberForm({ kind }: { kind: 'profile' | 'preferences' }) {
         </nav>
       </div>
       {loading && <p role="status">Loading…</p>}
+      {!loading && isProfile && moderationReason === 'PHOTO_REQUIRED' && hasStoredPhoto !== true &&
+        <p role="status">Your profile needs a new photo before it can appear in search.</p>}
+      {!loading && isProfile && (moderationReason === 'DUPLICATE_PROFILE' || moderationReason === 'DUPLICATE_PHOTO') &&
+        <p role="status">A moderator needs to check your submission before it appears in search.</p>}
       {needsReview && <p><a href="/profile">Submit your profile for review</a> and select Save profile before setting preferences.</p>}
       {loadFailed && <p className="error" role="alert">{message}</p>}
       {!loading && !loadFailed && !needsReview && (

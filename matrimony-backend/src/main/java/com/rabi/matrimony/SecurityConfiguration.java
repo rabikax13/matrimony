@@ -37,7 +37,8 @@ class SecurityConfiguration {
 
     @Bean
     SecurityFilterChain securityFilterChain(HttpSecurity http, SecurityContextRepository sessions,
-                                            JdbcClient jdbc, AccountSessionService accountSessions, JsonMapper json) {
+                                            JdbcClient jdbc, AccountSessionService accountSessions, JsonMapper json,
+                                            TrustVerificationService trust) {
         var paths = PathPatternRequestMatcher.withDefaults();
         var signup = paths.matcher(POST, SignupController.SIGNUP_PATH);
         var resend = paths.matcher(POST, SignupController.RESEND_PATH);
@@ -51,14 +52,19 @@ class SecurityConfiguration {
         return http
                 .securityContext(context -> context.securityContextRepository(sessions))
                 .requestCache(cache -> cache.requestCache(new NullRequestCache()))
-                .addFilterAfter(new DeletedAccountSessionFilter(jdbc, accountSessions), SecurityContextHolderFilter.class)
+                .addFilterAfter(new DeletedAccountSessionFilter(jdbc, accountSessions, json, trust.demoEnabled()), SecurityContextHolderFilter.class)
                 .authorizeHttpRequests(auth -> auth
                         .dispatcherTypeMatchers(DispatcherType.ERROR).permitAll()
                         .requestMatchers(signup, resend, signupVerify, login, loginVerify, csrfToken,
                                 paths.matcher(POST, LoginController.ADMIN_VERIFY_PATH)).permitAll()
                         .requestMatchers("/api/admin/**").hasRole("ADMIN")
+                        .requestMatchers(BillingController.PATH, BillingController.PATH + "/**").hasRole("MEMBER")
+                        .requestMatchers(MatchingController.PATH, MatchingController.PATH + "/**").hasRole("MEMBER")
+                        .requestMatchers(TrustVerificationController.PATH,
+                                TrustVerificationController.PATH + "/**").hasRole("MEMBER")
                         .requestMatchers(ProfileSearchController.PATH, ProfileSearchController.DETAIL_PATH,
-                                InterestController.PATH, InterestController.PATH + "/**", ContactNumberController.PATH).hasRole("MEMBER")
+                                InterestController.PATH, InterestController.PATH + "/**", ContactNumberController.PATH,
+                                ContactSharingController.PATH, ContactSharingController.PATH + "/number", ContactSharingController.EMAIL_PATH).hasRole("MEMBER")
                         .requestMatchers(ChatController.PATH, ChatController.PATH + "/**",
                                 MemberSafetyController.BLOCKS, MemberSafetyController.REPORTS).hasRole("MEMBER")
                         .requestMatchers(ProfileController.PROFILE_PATH, ProfileController.SUBMIT_PATH,

@@ -26,7 +26,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 import static org.springframework.test.web.servlet.setup.MockMvcBuilders.webAppContextSetup;
 
-@SpringBootTest
+@SpringBootTest(properties = "app.payments.mode=demo")
 @Transactional
 class MemberSafetyIntegrationTest {
 
@@ -188,6 +188,11 @@ class MemberSafetyIntegrationTest {
                 VALUES (:id, :account, :name, 'FEMALE', '1996-04-15', 'Never married',
                         165, 'Safety Test City', 'College', 'Engineer', 'APPROVED')
                 """).param("id", profile).param("account", account).param("name", name).update();
+        jdbc.sql("""
+                INSERT INTO billing_orders (id, account_id, provider, state, place_of_supply, subtotal_paise, cgst_paise,
+                    sgst_paise, igst_paise, checkout_expires_at, paid_at, access_until)
+                VALUES (:id, :account, 'DEMO', 'PAID', 'TAMIL_NADU', 29900, 2691, 2691, 0, now(), now(), now() + interval '1 day')
+                """).param("id", UUID.randomUUID()).param("account", account).update();
         return new Member(account, profile);
     }
 

@@ -16,9 +16,11 @@ class ChatController {
     private static final String MESSAGES = PATH + "/{chatId}/messages";
 
     private final ChatService chats;
+    private final CallMediaConfiguration callMedia;
 
-    ChatController(ChatService chats) {
+    ChatController(ChatService chats, CallMediaConfiguration callMedia) {
         this.chats = chats;
+        this.callMedia = callMedia;
     }
 
     @GetMapping(PATH)
@@ -32,6 +34,13 @@ class ChatController {
                                                 @RequestParam(required = false) UUID before) {
         return ResponseEntity.ok().cacheControl(CacheControl.noStore())
                 .body(chats.history(UUID.fromString(authentication.getName()), chatId, before));
+    }
+
+    @GetMapping(PATH + "/{chatId}/call-config")
+    ResponseEntity<CallMediaConfiguration.Configuration> callConfig(Authentication authentication, @PathVariable UUID chatId) {
+        UUID account = UUID.fromString(authentication.getName());
+        chats.requireRoom(account, chatId);
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(callMedia.forAccount(account));
     }
 
     @PostMapping(MESSAGES)

@@ -1,27 +1,37 @@
 import { useEffect, useState } from 'react'
+import { BillingPage } from './BillingPage'
 import AuthForm from './AuthForm'
+import { LandingPage } from './LandingPage'
+import { SiteNavigation } from './SiteNavigation'
 import MemberForm from './MemberForm'
 import { AdminReview } from './PhotoPages'
+import { MatchingHome } from './MatchingPages'
 import { InterestsPage, ProfileSearch, ProfileView } from './DiscoveryPages'
 import { ChatList, ChatRoom } from './ChatPages'
 import AdminReportsPage from './AdminReportsPage'
 import DeleteAccount from './DeleteAccount'
+import TrustVerification from './TrustVerification'
 import { LegalFooter, LegalPage } from './LegalPages'
 import { AuthError, landingPage, postAuth, readProfileProgress, readSession } from './auth'
 import type { ProfileProgress, Session } from './auth'
 import './App.css'
+import './Redesign.css'
 
 const path = window.location.pathname.replace(/\/+$/, '') || '/'
+const homePage = path === '/'
+const verificationPage = path === '/verification'
 const memberPage = ['/profile', '/preferences'].includes(path)
 const profileId = /^\/profiles\/([^/]+)$/.exec(path)?.[1]
 const chatId = /^\/chats\/([^/]+)$/.exec(path)?.[1]
 const chatPage = path === '/chats' || Boolean(chatId)
-const discoveryPage = path === '/search' || path === '/interests' || Boolean(profileId) || chatPage
+const matchingPage = path === '/matching'
+const billingPage = path === '/plans'
+const discoveryPage = billingPage || matchingPage || path === '/search' || path === '/interests' || Boolean(profileId) || chatPage
 const legacyPhotoPage = path === '/photos'
 const reportsPage = path === '/admin/reports'
 const adminPage = path === '/admin/review' || reportsPage
 const legalPath = path === '/privacy' || path === '/terms' || path === '/grievance' ? path : null
-const protectedPage = memberPage || discoveryPage || adminPage || path === '/account'
+const protectedPage = verificationPage || memberPage || discoveryPage || adminPage || path === '/account'
 const knownRoute = protectedPage || legacyPhotoPage || ['/', '/signup', '/login'].includes(path)
 
 function MemberAccountActions({ profile, failed }: { profile: ProfileProgress | null; failed: boolean }) {
@@ -32,16 +42,20 @@ function MemberAccountActions({ profile, failed }: { profile: ProfileProgress | 
     return <>
       <h2>Profile approved</h2>
       <a className="primary-link" href="/search">Search profiles</a>
-      <a className="primary-link secondary-button" href="/interests">View interests</a>
+      <a className="secondary-link" href="/interests">View interests</a>
       <a href="/profile">Edit your profile</a>
     </>
   }
   if (profile?.approvalStatus === 'PENDING') {
     return <>
-      <h2>Awaiting admin review</h2>
-      <p>Search and interests open after an admin approves your profile.</p>
-      {profile.reviewConfirmed
-        ? <a className="primary-link" href="/preferences">Set or edit partner preferences</a>
+      <h2>{profile.moderationReason === 'PHOTO_REQUIRED' ? 'Photo required' : 'Profile under review'}</h2>
+      <p>{profile.moderationReason === 'PHOTO_REQUIRED' ? 'Add a new photo to publish your profile.'
+        : profile.moderationReason ? 'A moderator needs to check your submission before it appears in search.'
+          : 'Finish saving your profile and preferences to submit your profile.'}</p>
+      {profile.moderationReason === 'PHOTO_REQUIRED'
+        ? <a className="primary-link" href="/profile#profile-photo">Add a photo</a>
+        : profile.reviewConfirmed
+          ? <a className="primary-link" href="/preferences">Set or edit partner preferences</a>
         : <a className="primary-link" href="/profile">Finish saving your profile</a>}
     </>
   }
@@ -68,6 +82,14 @@ function App() {
   const [signingOut, setSigningOut] = useState(false)
 
   useEffect(() => {
+    const titles: Record<string, string> = {
+      '/account': 'Your account', '/login': 'Sign in', '/signup': 'Create account', '/profile': 'Your profile',
+      '/preferences': 'Partner preferences', '/search': 'Discover', '/matching': 'Matching', '/interests': 'Interests',
+      '/plans': 'Plans and billing', '/verification': 'Verification', '/admin/review': 'Review queue', '/admin/reports': 'Reports',
+      '/privacy': 'Privacy policy', '/terms': 'Terms of use', '/grievance': 'Grievance contact',
+    }
+    const title = titles[path] ?? (chatPage ? 'Chats' : profileId ? 'Profile' : '')
+    document.title = title ? title + ' | Together Matrimony' : 'Together Matrimony'
     if (!knownRoute && !legalPath) return
     if (legacyPhotoPage) {
       window.location.replace('/profile#profile-photo')
@@ -83,12 +105,12 @@ function App() {
           if (!controller.signal.aborted) window.location.replace(destination)
           return
         }
-        if (currentSession && (((memberPage || discoveryPage) && currentSession.role !== 'MEMBER') ||
+        if (currentSession && (((verificationPage || memberPage || discoveryPage) && currentSession.role !== 'MEMBER') ||
           (adminPage && currentSession.role !== 'ADMIN'))) {
           window.location.replace('/account')
           return
         }
-        if (!currentSession && (path === '/' || protectedPage)) {
+        if (!currentSession && protectedPage) {
           window.location.replace(path === '/interests' ? '/login?next=interests' : '/login')
           return
         }
@@ -125,40 +147,16 @@ function App() {
 
   return (
     <>
-      <header className={(memberPage || discoveryPage) && session?.role === 'MEMBER' ? 'site-header onboarding-header' : 'site-header'}>
-        <a className="brand" href="/">
-          {(memberPage || discoveryPage) && session?.role === 'MEMBER'
-            ? <>together <span className="onboarding-wordmark">Matrimony</span></>
-            : 'Matrimony'}
-        </a>
-        {session?.role === 'MEMBER' && (
-          <nav aria-label="Member pages">
-            <a href="/account" aria-current={path === '/account' ? 'page' : undefined}>Account</a>
-            <a href="/profile" aria-current={path === '/profile' ? 'page' : undefined}>Profile</a>
-            <a href="/preferences" aria-current={path === '/preferences' ? 'page' : undefined}>Preferences</a>
-            <a href="/search" aria-current={path === '/search' || profileId ? 'page' : undefined}>Search</a>
-            <a href="/interests" aria-current={path === '/interests' ? 'page' : undefined}>Interests</a>
-            <a href="/chats" aria-current={chatPage ? 'page' : undefined}>Chats</a>
-            {path !== '/account' && <button className="nav-signout" type="button" onClick={logout} disabled={signingOut}>Sign out</button>}
-          </nav>
-        )}
-        {session?.role === 'ADMIN' && (
-          <nav aria-label="Admin pages">
-            <a href="/account">Account</a>
-            <a href="/admin/review" aria-current={path === '/admin/review' ? 'page' : undefined}>Review queue</a>
-            <a href="/admin/reports" aria-current={reportsPage ? 'page' : undefined}>Reports</a>
-            {path !== '/account' && <button className="nav-signout" type="button" onClick={logout} disabled={signingOut}>Sign out</button>}
-          </nav>
-        )}
-        {!session && (
-          <nav aria-label="Account">
-            <a href="/login" aria-current={path === '/login' ? 'page' : undefined}>Sign in</a>
-            <a href="/signup" aria-current={path === '/signup' ? 'page' : undefined}>Create account</a>
-          </nav>
-        )}
-      </header>
-      <main className={legalPath ? 'auth-shell legal-layout' : memberPage ? 'auth-shell onboarding-layout' : discoveryPage || reportsPage ? 'auth-shell discovery-layout' : 'auth-shell'}>
-        <section className={legalPath ? 'auth-card legal-page' : memberPage ? 'onboarding-shell' : reportsPage ? 'discovery-shell report-shell' : discoveryPage ? 'discovery-shell' : adminPage ? 'auth-card member-card' : 'auth-card'}
+      <a className="skip-link" href="#main-content">Skip to content</a>
+      <SiteNavigation session={session} path={path} signingOut={signingOut} logout={() => void logout()} />
+      <main id="main-content" tabIndex={-1}
+        className={homePage ? 'landing-layout' : legalPath ? 'auth-shell legal-layout'
+          : memberPage ? 'auth-shell onboarding-layout'
+            : discoveryPage || adminPage || path === '/account' ? 'auth-shell discovery-layout' : 'auth-shell'}>
+        <section className={homePage ? 'landing-shell' : legalPath ? 'auth-card legal-page'
+          : memberPage ? 'onboarding-shell' : reportsPage ? 'discovery-shell report-shell'
+            : adminPage ? 'discovery-shell admin-shell' : path === '/account' ? 'discovery-shell account-shell'
+              : discoveryPage ? 'discovery-shell' : 'auth-card'}
           aria-labelledby="page-title" aria-busy={loading}>
           {legalPath ? <LegalPage path={legalPath} /> : loading ? (
             <h1 id="page-title">Checking your session</h1>
@@ -168,6 +166,8 @@ function App() {
               <p className="error" role="alert">{error}</p>
               <button type="button" onClick={() => window.location.reload()}>Try again</button>
             </div>
+          ) : homePage ? <LandingPage /> : session && verificationPage ? (
+            <TrustVerification />
           ) : session && adminPage ? (
             reportsPage ? <AdminReportsPage /> : <AdminReview />
           ) : session && memberPage ? (
@@ -175,19 +175,46 @@ function App() {
           ) : session && chatPage ? (
             chatId ? <ChatRoom chatId={chatId} /> : <ChatList />
           ) : session && discoveryPage ? (
-            profileId ? <ProfileView profileId={profileId} /> : path === '/search' ? <ProfileSearch /> : <InterestsPage />
+            profileId ? <ProfileView profileId={profileId} /> : matchingPage ? <MatchingHome /> : billingPage ? <BillingPage /> : path === '/search' ? <ProfileSearch /> : <InterestsPage />
           ) : session ? (
-            <div className="account-panel">
-              <h1 id="page-title">Your account</h1>
-              <p>{session.role === 'MEMBER' && profile?.fullName ? 'Signed in as ' + profile.fullName : 'You’re signed in.'}</p>
-              <dl>
-                <div><dt>Role</dt><dd>{session.role.toLowerCase()}</dd></div>
-                <div><dt>Account ID</dt><dd>{session.accountId}</dd></div>
-              </dl>
-              {session.role === 'MEMBER' && <MemberAccountActions profile={profile} failed={profileFailed} />}
-              {session.role === 'ADMIN' && <a className="primary-link" href="/admin/review">Open review queue</a>}
-              <button type="button" onClick={logout} disabled={signingOut}>Sign out</button>
-              <DeleteAccount />
+            <div className="account-dashboard">
+              <div className="account-intro">
+                <h1 id="page-title">Your account</h1>
+                {session.role === 'MEMBER' && profile?.fullName && <p>{profile.fullName}</p>}
+              </div>
+              <div className="account-columns">
+                <section className="discovery-panel account-main">
+                  {session.role === 'MEMBER' && <MemberAccountActions profile={profile} failed={profileFailed} />}
+                  {session.role === 'ADMIN' && <>
+                    <h2>Moderation</h2>
+                    <p>Review member profiles, photos, and reports.</p>
+                    <a className="primary-link" href="/admin/review">Open review queue</a>
+                    <a className="secondary-link" href="/admin/reports">View reports</a>
+                  </>}
+                </section>
+                <section className="discovery-panel account-main">
+                  <h2>Account settings</h2>
+                  {session.role === 'MEMBER' && <>
+                    <a href="/verification">Manage account verification</a>
+                    <a href="/plans">Plans and billing</a>
+                    <p>Plus includes member photos, mutually shared contact details, messages, calls, and shortlist downloads.</p>
+                  </>}
+                  <details className="account-details">
+                    <summary>Account details</summary>
+                    <dl>
+                      <div><dt>Role</dt><dd>{session.role.toLowerCase()}</dd></div>
+                      <div><dt>Account ID</dt><dd>{session.accountId}</dd></div>
+                    </dl>
+                  </details>
+                </section>
+              </div>
+              <section className="discovery-panel account-data-actions" aria-labelledby="account-data-title">
+                <h2 id="account-data-title">Your data</h2>
+                <a className="secondary-link" href="/api/account/me/export" download="matrimony-data.zip">
+                  Download my data
+                </a>
+                <DeleteAccount />
+              </section>
             </div>
           ) : !knownRoute ? (
             <>

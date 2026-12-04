@@ -17,4 +17,8 @@ record ProfileSearchRequest(
         @Size(max = 50) String maritalStatus,
         @Min(1) @Max(50) Integer size,
         @Size(max = 128) String cursor) {
+    ProfileSearchRequest withoutPagination() {
+        return new ProfileSearchRequest(gender, minAge, maxAge, minHeightCm, maxHeightCm,
+                city, education, maritalStatus, null, null);
+    }
 }

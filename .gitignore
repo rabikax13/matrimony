@@ -4,3 +4,5 @@
 
 # Local security scan reports
 /reports/security/
+/.env.docker
+/.env.v2-demo

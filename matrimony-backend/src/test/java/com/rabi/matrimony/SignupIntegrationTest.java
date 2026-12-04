@@ -134,10 +134,8 @@ class SignupIntegrationTest {
                 assertEquals(200, newMemberSession.statusCode());
                 assertEquals(accountId.toString(), json(newMemberSession.body()).path("accountId").asString());
                 assertEquals("MEMBER", json(newMemberSession.body()).path("role").asString());
-                // A new member can reach profile setup before they have created a profile.
-                var emptyProfile = get(client, ProfileController.PROFILE_PATH);
-                assertEquals(404, emptyProfile.statusCode());
-                assertEquals("PROFILE_NOT_FOUND", json(emptyProfile.body()).path("code").asString());
+                assertFalse(json(newMemberSession.body()).path("phoneVerificationRequired").asBoolean());
+                assertEquals(404, get(client, ProfileController.PROFILE_PATH).statusCode());
                 assertEquals(403, get(client, LoginController.ADMIN_SESSION_PATH).statusCode());
                 assertEquals("ACTIVE", jdbc.sql("SELECT status FROM accounts WHERE id = :id")
                         .param("id", accountId).query(String.class).single());
@@ -250,7 +248,7 @@ class SignupIntegrationTest {
 
     private HttpResponse<String> postSignup(HttpClient client, String email) throws Exception {
         return postWithCsrf(client, SignupController.SIGNUP_PATH, """
-                {"email":"%s","consentAccepted":true,"marriageIntentConfirmed":true,"consentVersion":"signup-v1"}
+                {"email":"%s","consentAccepted":true,"marriageIntentConfirmed":true,"consentVersion":"signup-v2"}
                 """.formatted(email), csrf(client));
     }
 

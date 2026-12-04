@@ -1,0 +1,7 @@
+
+node_modules/
+dist/
+.env*
+.npmrc
+playwright-report/
+test-results/

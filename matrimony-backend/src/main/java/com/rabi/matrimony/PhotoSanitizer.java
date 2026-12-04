@@ -68,6 +68,10 @@ class PhotoSanitizer {
             graphics.dispose();
         }
 
+        if (png && source.getColorModel().hasAlpha() && isTransparent(pixels)) {
+            throw new PhotoUploadException(HttpStatus.BAD_REQUEST, "PHOTO_TRANSPARENT",
+                    "Choose a photo with visible content.", true);
+        }
         var buffer = new ByteArrayOutputStream();
         try (var output = new MemoryCacheImageOutputStream(buffer)) {
             if (!ImageIO.write(pixels, format, output)) {
@@ -78,6 +82,18 @@ class PhotoSanitizer {
             throw PhotoUploadException.tooLarge();
         }
         return new CleanPhoto(buffer.toByteArray(), png ? "image/png" : "image/jpeg", png ? ".png" : ".jpg");
+    }
+
+    private static boolean isTransparent(BufferedImage pixels) {
+        var alpha = pixels.getAlphaRaster();
+        int[] row = new int[pixels.getWidth()];
+        for (int y = 0; y < pixels.getHeight(); y++) {
+            alpha.getSamples(0, y, row.length, 1, 0, row);
+            for (int value : row) {
+                if (value != 0) return false;
+            }
+        }
+        return true;
     }
 
     private PhotoUploadException unsupported() {

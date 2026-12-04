@@ -41,7 +41,11 @@ class MemberSafetyService {
                       AND GREATEST(sender_profile_id, receiver_profile_id) = GREATEST(:viewer, :other)
                       AND status = 'ACCEPTED'
                     """).param("viewer", viewer).param("other", other).query(UUID.class).optional()
-                    .ifPresent(chat -> events.publishEvent(new ChatBlocked(chat)));
+                    .ifPresent(chat -> {
+                        jdbc.sql("DELETE FROM contact_sharing_consents WHERE interest_id = :interest")
+                                .param("interest", chat).update();
+                        events.publishEvent(new ChatBlocked(chat));
+                    });
         }
     }
 

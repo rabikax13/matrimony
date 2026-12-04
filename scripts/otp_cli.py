@@ -137,7 +137,7 @@ def main():
             if args.action == "signup":
                 request(backend, args.backend, "/api/auth/signup",
                         {"email": email, "consentAccepted": True, "marriageIntentConfirmed": True,
-                         "consentVersion": "signup-v1"}, headers)
+                         "consentVersion": "signup-v2"}, headers)
             else:
                 request(backend, args.backend, "/api/auth/login", {"email": email}, headers)
         print("Looking for the matching Mailpit message…", flush=True)

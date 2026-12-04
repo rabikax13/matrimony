@@ -37,6 +37,12 @@ class AccountErasureService {
 
         jdbc.sql("DELETE FROM admin_audit_log WHERE admin_account_id = :account AND target_id IS NULL")
                 .param("account", accountId).update();
+        jdbc.sql("""
+                INSERT INTO identity_erasure_queue (session_id)
+                SELECT provider_session_id FROM identity_verifications
+                WHERE account_id = :account AND provider_session_id IS NOT NULL
+                ON CONFLICT DO NOTHING
+                """).param("account", accountId).update();
         jdbc.sql("DELETE FROM accounts WHERE id = :id").param("id", accountId).update();
         jdbc.sql("DELETE FROM admin_audit_log WHERE target_id IN (:targets)")
                 .param("targets", auditTargets).update();

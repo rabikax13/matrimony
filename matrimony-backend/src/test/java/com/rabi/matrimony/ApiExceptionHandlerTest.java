@@ -37,12 +37,14 @@ class ApiExceptionHandlerTest {
     }
 
     @Test
-    void returnsAnEmailFieldErrorForMissingEmail() throws Exception {
-        mvc.perform(post("/test/signup")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("{}"))
-                .andExpect(status().isBadRequest())
-                .andExpect(jsonPath("$.fieldErrors.email[0]").value("Email is required"));
+    void returnsAValidationErrorWhenBothOrNeitherContactIsSet() throws Exception {
+        for (String body : new String[] {"{}", """
+                {"email":"demo@example.test","mobile":"+918765432109"}
+                """}) {
+            mvc.perform(post("/test/signup").contentType(MediaType.APPLICATION_JSON).content(body))
+                    .andExpect(status().isBadRequest()).andExpect(jsonPath("$.fieldErrors.singleContact[0]")
+                            .value("Enter either an email address or an Indian mobile number"));
+        }
     }
 
     @Test

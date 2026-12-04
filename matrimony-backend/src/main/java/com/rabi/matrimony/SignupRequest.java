@@ -4,9 +4,9 @@ import jakarta.validation.constraints.AssertTrue;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Pattern;
 
-public class SignupRequest extends EmailRequest {
+public class SignupRequest extends AuthContactRequest {
 
-    static final String CONSENT_VERSION = "signup-v1";
+    static final String CONSENT_VERSION = "signup-v2";
 
     @AssertTrue(message = "Accept the data-use notice to continue")
     private boolean consentAccepted;

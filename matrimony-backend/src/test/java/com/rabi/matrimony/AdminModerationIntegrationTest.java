@@ -5,11 +5,16 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.context.transaction.AfterTransaction;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.context.WebApplicationContext;
 import tools.jackson.databind.json.JsonMapper;
 
+import javax.imageio.ImageIO;
+import java.awt.image.BufferedImage;
+import java.io.ByteArrayOutputStream;
 import java.net.URI;
 import java.time.Instant;
 import java.util.UUID;
@@ -19,6 +24,7 @@ import static org.springframework.security.test.web.servlet.request.SecurityMock
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user;
 import static org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers.springSecurity;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
@@ -33,6 +39,11 @@ class AdminModerationIntegrationTest {
     @Autowired JdbcClient jdbc;
     @Autowired EmailCryptoService crypto;
     @MockitoBean PhotoObjectStorage storage;
+
+    @AfterTransaction
+    void clearStorageRollbackInteractions() {
+        clearInvocations(storage);
+    }
 
     @Test
     void reviewIsOwnerScopedAuditedAndUsesExpiringVariants() throws Exception {
@@ -67,7 +78,7 @@ class AdminModerationIntegrationTest {
                 .andExpect(jsonPath("$.approvalStatus").value("PENDING"))
                 .andExpect(jsonPath("$.reviewConfirmed").value(false));
         mvc.perform(get("/api/admin/profiles/pending").with(admin)).andExpect(status().isOk())
-                .andExpect(jsonPath("$[0].preferencesReady").value(false));
+                .andExpect(jsonPath("$").isEmpty());
 
         mvc.perform(get("/api/admin/photos/pending").with(member)).andExpect(status().isForbidden());
         mvc.perform(get("/api/admin/profiles/pending")).andExpect(status().isUnauthorized());
@@ -99,12 +110,23 @@ class AdminModerationIntegrationTest {
         mvc.perform(patch("/api/admin/profiles/" + profileId).with(admin).with(csrf())
                         .contentType(MediaType.APPLICATION_JSON).content(approval)).andExpect(status().isConflict());
         mvc.perform(patch("/api/admin/photos/" + photoId).with(admin).with(csrf())
-                        .contentType(MediaType.APPLICATION_JSON).content(approval)).andExpect(status().isNoContent());
+                        .contentType(MediaType.APPLICATION_JSON).content(approval)).andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("PHOTO_CHECKS_REQUIRED"));
         mvc.perform(patch("/api/admin/profiles/" + profileId).with(admin).with(csrf())
                         .contentType(MediaType.APPLICATION_JSON).content(approval)).andExpect(status().isConflict());
         mvc.perform(post("/api/profiles/me/confirm-review").with(member).with(csrf())).andExpect(status().isNoContent());
         mvc.perform(put("/api/preferences/me").with(member).with(csrf())
                 .contentType(MediaType.APPLICATION_JSON).content("{}")).andExpect(status().isOk());
+        mvc.perform(get("/api/profiles/me").with(member)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.approvalStatus").value("APPROVED"));
+        mvc.perform(get("/api/admin/audit").with(admin)).andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].action").value("PROFILE_AUTO_APPROVED"));
+        mvc.perform(get("/api/admin/photos/pending").with(admin)).andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].id").value(photoId.toString()));
+        mvc.perform(patch("/api/admin/photos/" + photoId).with(admin).with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON).content("""
+                                {"status":"APPROVED","photoChecksConfirmed":true}
+                                """)).andExpect(status().isNoContent());
         mvc.perform(patch("/api/admin/photos/" + rejectedPhotoId).with(admin).with(csrf())
                         .contentType(MediaType.APPLICATION_JSON).content("{\"status\":\"REJECTED\"}"))
                 .andExpect(status().isBadRequest());
@@ -113,10 +135,80 @@ class AdminModerationIntegrationTest {
                         .content("{\"status\":\"REJECTED\",\"reason\":\"Unclear image\"}"))
                 .andExpect(status().isNoContent());
         mvc.perform(patch("/api/admin/profiles/" + profileId).with(admin).with(csrf())
-                        .contentType(MediaType.APPLICATION_JSON).content(approval)).andExpect(status().isNoContent());
+                        .contentType(MediaType.APPLICATION_JSON).content(approval)).andExpect(status().isConflict());
         mvc.perform(get("/api/admin/audit").with(admin)).andExpect(status().isOk())
-                .andExpect(jsonPath("$[0].action").value("PROFILE_APPROVED"))
-                .andExpect(jsonPath("$[1].reason").value("Unclear image"));
+                .andExpect(jsonPath("$[0].reason").value("Unclear image"));
+    }
+
+
+    @Test
+    void exactProfileAndPhotoMatchesRequireManualReview() throws Exception {
+        var mvc = webAppContextSetup(context).apply(springSecurity()).build();
+        var admin = user(account("ADMIN").toString()).roles("ADMIN");
+        UUID firstId = account("MEMBER");
+        UUID similarId = account("MEMBER");
+        UUID differentId = account("MEMBER");
+        var original = user(firstId.toString()).roles("MEMBER");
+        var similar = user(similarId.toString()).roles("MEMBER");
+        var different = user(differentId.toString()).roles("MEMBER");
+        seedProfile(firstId, "Original Member");
+        UUID similarProfile = seedProfile(similarId, "original   MEMBER");
+        seedProfile(differentId, "Different Member");
+
+        var firstUpload = new MockMultipartFile("file", "photo.png", "image/png", image(0x3498db));
+        var anotherImage = new MockMultipartFile("file", "photo.png", "image/png", image(0xff5276));
+        String result = mvc.perform(multipart("/api/photos").file(firstUpload).with(original).with(csrf()))
+                .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString();
+        String photoId = JsonMapper.builder().build().readTree(result).path("id").asString();
+        mvc.perform(multipart("/api/photos").file(firstUpload).with(original).with(csrf()))
+                .andExpect(status().isCreated()).andExpect(jsonPath("$.id").value(photoId));
+        mvc.perform(multipart("/api/photos").file(anotherImage).with(similar).with(csrf()))
+                .andExpect(status().isCreated());
+        String differentUpload = mvc.perform(multipart("/api/photos").file(firstUpload).with(different).with(csrf()))
+                .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString();
+        String differentPhoto = JsonMapper.builder().build().readTree(differentUpload).path("id").asString();
+
+        for (var member : java.util.List.of(original, similar, different)) {
+            mvc.perform(post("/api/profiles/me/submit").with(member).with(csrf())).andExpect(status().isNoContent());
+            mvc.perform(post("/api/profiles/me/confirm-review").with(member).with(csrf())).andExpect(status().isNoContent());
+            mvc.perform(put("/api/preferences/me").with(member).with(csrf()).contentType(MediaType.APPLICATION_JSON)
+                    .content("{}")).andExpect(status().isOk());
+        }
+
+        mvc.perform(get("/api/profiles/me").with(similar)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.approvalStatus").value("PENDING"))
+                .andExpect(jsonPath("$.moderationReason").value("DUPLICATE_PROFILE"));
+        mvc.perform(get("/api/profiles/me").with(different)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.approvalStatus").value("PENDING"))
+                .andExpect(jsonPath("$.moderationReason").value("DUPLICATE_PHOTO"));
+        mvc.perform(patch("/api/admin/profiles/" + similarProfile).with(admin).with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON).content("""
+                                {"status":"APPROVED"}
+                                """))
+                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("DUPLICATE_REVIEW_REASON_REQUIRED"));
+        mvc.perform(patch("/api/admin/photos/" + differentPhoto).with(admin).with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON).content("""
+                                {"status":"APPROVED","photoChecksConfirmed":true}
+                                """))
+                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("DUPLICATE_REVIEW_REASON_REQUIRED"));
+    }
+
+    private UUID seedProfile(UUID account, String name) {
+        UUID id = UUID.randomUUID();
+        jdbc.sql("""
+                INSERT INTO profiles (id, account_id, full_name, gender, date_of_birth, marital_status,
+                    height_cm, city, education, occupation)
+                VALUES (:id, :account, :name, 'FEMALE', '1995-01-01', 'Single', 165, 'Chennai', 'College', 'Engineer')
+                """).param("id", id).param("account", account).param("name", name).update();
+        return id;
+    }
+
+    private byte[] image(int color) throws Exception {
+        var image = new BufferedImage(6, 6, BufferedImage.TYPE_INT_RGB);
+        image.setRGB(0, 0, color);
+        var bytes = new ByteArrayOutputStream();
+        ImageIO.write(image, "png", bytes);
+        return bytes.toByteArray();
     }
 
     private UUID account(String role) {

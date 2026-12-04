@@ -28,9 +28,11 @@ class AuthRateLimitConfiguration implements WebMvcConfigurer {
     @Override
     public void addInterceptors(InterceptorRegistry registry) {
         registry.addInterceptor(sendLimit).addPathPatterns(
-                SignupController.SIGNUP_PATH, SignupController.RESEND_PATH, LoginController.LOGIN_PATH);
+                SignupController.SIGNUP_PATH, SignupController.RESEND_PATH, LoginController.LOGIN_PATH,
+                TrustVerificationController.SEND_PHONE, TrustVerificationController.START_IDENTITY);
         registry.addInterceptor(verifyLimit).addPathPatterns(
-                SignupController.VERIFY_PATH, LoginController.VERIFY_PATH, LoginController.ADMIN_VERIFY_PATH);
+                SignupController.VERIFY_PATH, LoginController.VERIFY_PATH, LoginController.ADMIN_VERIFY_PATH,
+                TrustVerificationController.VERIFY_PHONE, TrustVerificationController.REFRESH_IDENTITY);
     }
 
     private static final class RateLimiter implements HandlerInterceptor {

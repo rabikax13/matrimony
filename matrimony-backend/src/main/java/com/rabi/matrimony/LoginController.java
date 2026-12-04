@@ -33,16 +33,22 @@ class LoginController {
     static final String ADMIN_SESSION_PATH = "/api/admin/session";
 
     private final EmailOtpService otpService;
+    private final MobileOtpService mobileOtp;
     private final AccountSessionService sessions;
 
     private final AdminTotp adminTotp;
     private final AdminAudit audit;
+    private final TrustVerificationService trust;
 
-    LoginController(EmailOtpService otpService, AccountSessionService sessions, AdminTotp adminTotp, AdminAudit audit) {
+    LoginController(EmailOtpService otpService, MobileOtpService mobileOtp, AccountSessionService sessions,
+                    AdminTotp adminTotp, AdminAudit audit,
+                    TrustVerificationService trust) {
         this.otpService = otpService;
+        this.mobileOtp = mobileOtp;
         this.sessions = sessions;
         this.adminTotp = adminTotp;
         this.audit = audit;
+        this.trust = trust;
     }
 
     @GetMapping(CSRF_PATH)
@@ -51,15 +57,21 @@ class LoginController {
     }
 
     @PostMapping(LOGIN_PATH)
-    ResponseEntity<Void> login(@Valid @RequestBody EmailRequest request) {
-        otpService.sendLogin(request.getEmail());
-        return SignupController.codeRequestAccepted();
+    ResponseEntity<Void> login(@Valid @RequestBody AuthContactRequest request) {
+        if (request.getMobile() == null) {
+            otpService.sendLogin(request.getEmail());
+        } else {
+            mobileOtp.send(request.getMobile(), MobileOtpService.Purpose.LOGIN);
+        }
+        return SignupController.codeRequestAccepted(request.getMobile() != null && mobileOtp.demo());
     }
 
     @PostMapping(VERIFY_PATH)
-    ResponseEntity<?> verify(@Valid @RequestBody VerifyEmailOtpRequest request,
+    ResponseEntity<?> verify(@Valid @RequestBody VerifyOtpRequest request,
                                     HttpServletRequest httpRequest, HttpServletResponse httpResponse) {
-        var verified = otpService.verifyLogin(request.email(), request.code());
+        var verified = request.getMobile() == null
+                ? otpService.verifyLogin(request.getEmail(), request.getCode())
+                : mobileOtp.verifyLogin(request.getMobile(), request.getCode());
         if (verified.isEmpty()) {
             return SignupController.invalidOtp();
         }
@@ -108,19 +120,21 @@ class LoginController {
 
     private ResponseEntity<ApiError> expiredChallenge() {
         return ResponseEntity.badRequest().body(new ApiError("ADMIN_CHALLENGE_EXPIRED",
-                "Request a new email login code to try again.", Map.of()));
+                "Request a new login code to try again.", Map.of()));
     }
 
     @GetMapping(ADMIN_SESSION_PATH)
-    Map<String, String> adminSession(Authentication authentication) {
+    Map<String, Object> adminSession(Authentication authentication) {
         audit.requireAdmin(UUID.fromString(authentication.getName()));
         return session(authentication);
     }
 
     @GetMapping(SESSION_PATH)
-    Map<String, String> session(Authentication authentication) {
+    Map<String, Object> session(Authentication authentication) {
+        UUID account = UUID.fromString(authentication.getName());
         return Map.of("accountId", authentication.getName(),
-                "role", authentication.getAuthorities().iterator().next().getAuthority().substring("ROLE_".length()));
+                "role", authentication.getAuthorities().iterator().next().getAuthority().substring("ROLE_".length()),
+                "phoneVerificationRequired", trust.phonePending(account));
     }
 
     record AuthenticatorCode(@NotBlank @Pattern(regexp = "[0-9]{6}") String code) {}

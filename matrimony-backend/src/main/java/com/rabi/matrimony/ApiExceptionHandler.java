@@ -42,6 +42,11 @@ public class ApiExceptionHandler {
                 .body(new ApiError("RATE_LIMITED", "Too many requests. Wait and try again.", Map.of()));
     }
 
+    @ExceptionHandler(TrustFailure.class)
+    public ResponseEntity<ApiError> handleTrustFailure(TrustFailure failure) {
+        return ResponseEntity.status(failure.status).body(failure.error);
+    }
+
     @ExceptionHandler(PhotoUploadException.class)
     public ResponseEntity<ApiError> handlePhotoFailure(PhotoUploadException failure) {
         return ResponseEntity.status(failure.status()).body(failure.error());

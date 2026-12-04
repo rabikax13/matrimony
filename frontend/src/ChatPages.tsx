@@ -1,7 +1,9 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import { AuthError, checkResponse } from './auth'
-import SafetyActions from './SafetyActions'
+import { CallPanel } from './CallPanel'
+import { useChatCall } from './useChatCall'
+import type { CallSignal } from './useChatCall'
 import './ChatPages.css'
 
 interface Room {
@@ -9,6 +11,8 @@ interface Room {
   myProfileId: string
   otherProfileId: string
   otherName: string
+  yourPlus: boolean
+  chatAvailable: boolean
 }
 
 interface Message {
@@ -29,7 +33,7 @@ interface Draft {
   text: string
 }
 
-type SocketEvent = { type: 'message'; message: Message } | { type: 'error'; message: string }
+type SocketEvent = CallSignal | { type: 'message'; message: Message } | { type: 'error'; message: string }
 type Connection = 'connecting' | 'connected' | 'disconnected'
 
 async function readChat<T>(path: string, signal?: AbortSignal): Promise<T> {
@@ -40,6 +44,14 @@ async function readChat<T>(path: string, signal?: AbortSignal): Promise<T> {
 
 function ChatError({ error, retry }: { error: unknown; retry: () => void }) {
   const code = error instanceof AuthError ? error.body.code : undefined
+  if (code === 'PLUS_REQUIRED' || code === 'PAIR_PLUS_REQUIRED') {
+    return <div className="discovery-state" role="alert">
+      <h2>Chat and calls are part of Plus</h2>
+      <p>{error instanceof AuthError && error.message}</p>
+      {code === 'PLUS_REQUIRED' ? <a href="/plans">See Plus plans</a>
+        : <button type="button" className="secondary-button" onClick={retry}>Check again</button>}
+    </div>
+  }
   return <div className="discovery-state" role="alert">
     <h2>{code === 'CHAT_UNAVAILABLE' ? 'Chat unavailable' : 'Couldn’t open chat'}</h2>
     <p>{error instanceof AuthError ? error.message : 'The connection failed. Please try again.'}</p>
@@ -69,17 +81,23 @@ export function ChatList() {
   }, [attempt])
 
   return <>
-    <h1 id="page-title">Chats</h1>
+    <div className="page-intro"><div><h1 id="page-title">Chats</h1>
+      <p>Conversations with members whose interests you’ve accepted.</p></div></div>
     {error ? <ChatError error={error} retry={() => { setError(null); setAttempt(n => n + 1) }} />
       : !rooms ? <p role="status" className="discovery-state">Loading chats…</p>
         : rooms.length === 0 ? <div className="discovery-state">
           <h2>No chats yet</h2>
-          <p>A chat opens when an interest is accepted.</p>
+          <p>Accepted interests appear here. Both members need Plus to start chatting.</p>
           <a href="/interests">View interests</a>
         </div>
           : <ul className="chat-room-list">
             {rooms.map(room => <li className="discovery-panel" key={room.id}>
-              <a href={'/chats/' + room.id}>{room.otherName}</a>
+              <a href={'/chats/' + room.id}>
+                <span className="chat-initials" aria-hidden="true">{room.otherName.trim().slice(0, 1).toUpperCase()}</span>
+                <strong>{room.otherName}</strong>
+                {room.chatAvailable ? <span aria-hidden="true">→</span>
+                  : <span>{room.yourPlus ? 'Waiting for the other member’s Plus' : 'Plus required'}</span>}
+              </a>
             </li>)}
           </ul>}
   </>
@@ -104,6 +122,17 @@ export function ChatRoom({ chatId }: { chatId: string }) {
   const [sending, setSending] = useState(false)
   const [loadingOlder, setLoadingOlder] = useState(false)
   const socket = useRef<WebSocket | null>(null)
+  const sendCall = useCallback((signal: CallSignal) => {
+    if (socket.current?.readyState !== WebSocket.OPEN) return false
+    try {
+      socket.current.send(JSON.stringify(signal))
+      return true
+    } catch {
+      return false
+    }
+  }, [])
+  const call = useChatCall(api, sendCall)
+  const { receive, socketClosed } = call
   const pending = useRef<Draft | null>(null)
   const composer = useRef<HTMLTextAreaElement>(null)
   const history = useRef<HTMLUListElement>(null)
@@ -147,7 +176,9 @@ export function ChatRoom({ chatId }: { chatId: string }) {
         channel.onmessage = (event: MessageEvent<string>) => {
           if (controller.signal.aborted) return
           const data: SocketEvent = JSON.parse(event.data)
-          if (data.type === 'message') {
+          if (data.type === 'call') {
+            receive(data)
+          } else if (data.type === 'message') {
             setThread(current => current && { ...current, messages: mergeMessages(current.messages, [data.message]) })
             acknowledge([data.message])
           } else if (data.type === 'error') {
@@ -159,6 +190,7 @@ export function ChatRoom({ chatId }: { chatId: string }) {
         }
         channel.onclose = event => {
           if (controller.signal.aborted) return
+          socketClosed()
           setConnection('disconnected')
           setSending(false)
           if (event.code === 1008) setIssue('Your session or chat access has changed. Reconnect to check access.')
@@ -184,7 +216,7 @@ export function ChatRoom({ chatId }: { chatId: string }) {
       if (channel) channel.close()
       if (socket.current === channel) socket.current = null
     }
-  }, [api, attempt])
+  }, [api, attempt, receive, socketClosed])
 
   useEffect(() => {
     if (stickToBottom.current && history.current) history.current.scrollTop = history.current.scrollHeight
@@ -239,10 +271,13 @@ export function ChatRoom({ chatId }: { chatId: string }) {
         : <div className="discovery-panel chat-panel">
           <div className="chat-tools">
             <p role="status">{connection === 'connected' ? 'Connected' : connection === 'connecting' ? 'Connecting…' : 'Disconnected'}</p>
+            <a className="chat-person-link" href={'/profiles/' + thread.room.otherProfileId}>View profile</a>
             {connection === 'disconnected' && <button type="button" className="secondary-button" onClick={reconnect}>Reconnect</button>}
             {thread.nextBefore && <button type="button" className="secondary-button"
               disabled={loadingOlder} onClick={() => void loadOlder()}>Load older messages</button>}
           </div>
+          <CallPanel connected={connection === 'connected'} call={call}
+            profileId={thread.room.otherProfileId} name={thread.room.otherName} />
           {thread.messages.length === 0 && <p className="chat-empty">No messages yet. Say hello.</p>}
           <ul className="chat-messages" aria-label="Messages" aria-live="polite" ref={history}
             onScroll={event => {
@@ -266,7 +301,6 @@ export function ChatRoom({ chatId }: { chatId: string }) {
             {issue && <p role="alert" className="error">{issue}</p>}
             <button disabled={connection !== 'connected' || sending || !text.trim()}>{sending ? 'Sending…' : 'Send message'}</button>
           </form>
-          <SafetyActions profileId={thread.room.otherProfileId} name={thread.room.otherName} returnTo="/chats" />
         </div>}
   </>
 }

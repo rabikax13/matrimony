@@ -14,6 +14,7 @@ import java.security.SecureRandom;
 import java.util.Base64;
 import java.util.HexFormat;
 import java.util.Locale;
+import java.util.UUID;
 
 @Service
 public class EmailCryptoService {
@@ -96,12 +97,24 @@ public class EmailCryptoService {
         return hmac(normalize(email));
     }
 
+    String hashMobileForLookup(String mobile) {
+        return hmac("mobile-login:" + mobile);
+    }
+
+    String hashMobileCode(UUID accountId, String purpose, String code) {
+        return hmac("mobile-auth-otp:" + accountId + ":" + purpose + ":" + code);
+    }
+
     String hashSignupCode(java.util.UUID accountId, String code) {
         return hmac("signup-otp:" + accountId + ":" + code);
     }
 
     String hashLoginCode(java.util.UUID accountId, String code) {
         return hmac("login-otp:" + accountId + ":" + code);
+    }
+
+    String hashPhoneCode(java.util.UUID accountId, String phone, String code) {
+        return hmac("phone-otp:" + accountId + ":" + phone + ":" + code);
     }
 
     String signPhotoLink(String value) {

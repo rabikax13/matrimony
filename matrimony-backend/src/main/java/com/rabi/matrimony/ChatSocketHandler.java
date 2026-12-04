@@ -21,10 +21,12 @@ class ChatSocketHandler extends TextWebSocketHandler {
     private final ConcurrentMap<UUID, ConcurrentMap<String, Connection>> rooms = new ConcurrentHashMap<>();
     private final ChatService chats;
     private final JsonMapper json;
+    private final CallSignaling calls;
 
-    ChatSocketHandler(ChatService chats, JsonMapper json) {
+    ChatSocketHandler(ChatService chats, JsonMapper json, CallSignaling calls) {
         this.chats = chats;
         this.json = json;
+        this.calls = calls;
     }
 
     @Override
@@ -34,7 +36,7 @@ class ChatSocketHandler extends TextWebSocketHandler {
             session.close(CloseStatus.POLICY_VIOLATION);
             return;
         }
-        session.setTextMessageSizeLimit(16 * 1024);
+        session.setTextMessageSizeLimit(32 * 1024);
         var connection = new Connection(access, new ConcurrentWebSocketSessionDecorator(session, 5_000, 64 * 1024));
         rooms.compute(access.chatId(), (id, listeners) -> {
             var active = listeners == null ? new ConcurrentHashMap<String, Connection>() : listeners;
@@ -56,14 +58,29 @@ class ChatSocketHandler extends TextWebSocketHandler {
             return;
         }
 
+        boolean signaling = false;
         try {
-            var draft = json.readValue(text.getPayload(), ChatService.Draft.class);
+            var frame = json.readTree(text.getPayload());
+            signaling = "call".equals(frame.path("type").asString());
+            if (signaling) {
+                var signal = json.treeToValue(frame, CallSignaling.Signal.class);
+                var peers = signal.action() == CallSignaling.Action.INVITE
+                        ? listeners.values().stream().map(this::callPeer).toList()
+                        : java.util.List.<CallSignaling.Peer>of();
+                calls.receive(access.chatId(), callPeer(connection), signal, peers);
+                return;
+            }
+            var draft = json.treeToValue(frame, ChatService.Draft.class);
             var stored = chats.send(access.accountId(), access.chatId(), draft);
             if (!stored.inserted() && allowed(connection)) {
                 deliver(connection, new MessageEvent("message", stored.message()));
             }
         } catch (JacksonException invalidJson) {
-            deliver(connection, new ErrorEvent("error", "CHAT_MESSAGE_INVALID", "Send a valid chat message."));
+            if (signaling) {
+                close(connection, CloseStatus.POLICY_VIOLATION);
+            } else {
+                deliver(connection, new ErrorEvent("error", "CHAT_MESSAGE_INVALID", "Send a valid chat message."));
+            }
         } catch (ProfileService.ProfileFailure failure) {
             if ("CHAT_UNAVAILABLE".equals(failure.error.code())) {
                 session.close(CloseStatus.POLICY_VIOLATION);
@@ -99,7 +116,17 @@ class ChatSocketHandler extends TextWebSocketHandler {
         event.chatIds().forEach(this::closeRoom);
     }
 
+    @TransactionalEventListener
+    public void revokePlus(BillingService.PlusRevoked event) {
+        for (var entry : rooms.entrySet()) {
+            if (entry.getValue().values().stream().anyMatch(connection -> connection.access().accountId().equals(event.accountId()))) {
+                closeRoom(entry.getKey());
+            }
+        }
+    }
+
     private void closeRoom(UUID chatId) {
+        calls.closeChat(chatId);
         var listeners = rooms.remove(chatId);
         if (listeners != null) {
             listeners.values().forEach(connection -> close(connection, CloseStatus.POLICY_VIOLATION));
@@ -110,11 +137,17 @@ class ChatSocketHandler extends TextWebSocketHandler {
     public void afterConnectionClosed(WebSocketSession session, CloseStatus status) {
         var access = access(session);
         if (access != null) {
+            calls.disconnected(access.chatId(), session.getId());
             rooms.computeIfPresent(access.chatId(), (id, listeners) -> {
                 listeners.remove(session.getId());
                 return listeners.isEmpty() ? null : listeners;
             });
         }
+    }
+
+    private CallSignaling.Peer callPeer(Connection connection) {
+        return new CallSignaling.Peer(connection.socket().getId(), connection.access().accountId(),
+                () -> allowed(connection), event -> deliver(connection, event));
     }
 
     private boolean allowed(Connection connection) {

@@ -37,13 +37,15 @@ import java.util.UUID;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.when;
+import static org.hamcrest.Matchers.containsString;
+import static org.hamcrest.Matchers.not;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 import static org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers.springSecurity;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 import static org.springframework.test.web.servlet.setup.MockMvcBuilders.webAppContextSetup;
 
-@SpringBootTest
+@SpringBootTest(properties = "app.payments.mode=demo")
 @Transactional
 class PrivateApiAccessIntegrationTest {
 
@@ -60,18 +62,46 @@ class PrivateApiAccessIntegrationTest {
             POST /api/profiles/me/confirm-review
             GET /api/preferences/me
             PUT /api/preferences/me
+            GET /api/account/verification
+            POST /api/account/verification/phone/send
+            POST /api/account/verification/phone/check
+            POST /api/account/verification/identity/start
+            POST /api/account/verification/identity/refresh
             GET /api/account/me/contact-number
             PUT /api/account/me/contact-number
             GET /api/photos
             POST /api/photos
             GET /api/search
+            GET /api/billing
+            POST /api/billing/orders
+            POST /api/billing/orders/{id}/checkout
+            POST /api/billing/orders/{id}/test-payment
+            POST /api/billing/orders/{id}/refresh
+            POST /api/billing/orders/{id}/refund
+            GET /api/billing/orders/{id}/invoice
+            GET /api/billing/orders/{id}/credit-note
+            GET /api/billing/shortlist.csv
+            GET /api/matching
+            PUT /api/matching/settings
+            PUT /api/matching/shortlist/{profileId}
+            DELETE /api/matching/shortlist/{profileId}
+            POST /api/matching/searches
+            DELETE /api/matching/searches/{id}
             GET /api/profiles/{profileId}
+            GET /api/profiles/{profileId}/contact-sharing
+            PUT /api/profiles/{profileId}/contact-sharing
+            DELETE /api/profiles/{profileId}/contact-sharing
+            GET /api/profiles/{profileId}/contact-sharing/number
+            GET /api/profiles/{profileId}/contact-sharing/email
+            PUT /api/profiles/{profileId}/contact-sharing/email
+            DELETE /api/profiles/{profileId}/contact-sharing/email
             GET /api/interests/received
             GET /api/interests/sent
             POST /api/interests
             PATCH /api/interests/{id}
             GET /api/chats
             GET /api/chats/{chatId}/messages
+            GET /api/chats/{chatId}/call-config
             POST /api/chats/{chatId}/messages
             POST /api/blocks
             POST /api/reports
@@ -90,7 +120,7 @@ class PrivateApiAccessIntegrationTest {
             """.lines().toList();
 
     private static final List<String> BOTH = List.of(
-            "GET /api/auth/session", "GET /api/photo-content/{id}", "DELETE /api/account/me");
+            "GET /api/auth/session", "GET /api/photo-content/{id}", "DELETE /api/account/me", "GET /api/account/me/export");
 
     private static final String PROFILE = "/api/profiles/me";
     private static final String PREFERENCES = "/api/preferences/me";
@@ -100,6 +130,7 @@ class PrivateApiAccessIntegrationTest {
     @Autowired WebApplicationContext context;
     @Autowired JdbcClient jdbc;
     @Autowired JsonMapper json;
+    @Autowired EmailCryptoService crypto;
     @Autowired @Qualifier("requestMappingHandlerMapping") RequestMappingHandlerMapping mappings;
     @MockitoBean PhotoObjectStorage storage;
     private MockMvc mvc;
@@ -211,6 +242,53 @@ class PrivateApiAccessIntegrationTest {
     }
 
     @Test
+    void discoveryPhotoPreviewsRequireAnApprovedPhotoAndVisiblePair() throws Exception {
+        var viewer = account("MEMBER");
+        var owner = account("MEMBER");
+        var other = account("MEMBER");
+        UUID viewerProfile = seedProfile(viewer, "Photo Viewer", "APPROVED");
+        UUID ownerProfile = seedProfile(owner, "Photo Owner", "APPROVED");
+        seedProfile(other, "Other Viewer", "APPROVED");
+
+        byte[] png = image();
+        when(storage.read(anyString())).thenReturn(png);
+        UUID photo = upload(owner, png);
+        String detail = "/api/profiles/" + ownerProfile;
+        assertTrue(body(perform(get(detail), viewer, null).andExpect(status().isOk()))
+                .path("profile").path("previewUrl").isNull());
+        jdbc.sql("UPDATE photos SET approval_status = 'APPROVED' WHERE id = :id").param("id", photo).update();
+        var freeView = body(perform(get(detail), viewer, null).andExpect(status().isOk())).path("profile");
+        assertTrue(freeView.path("photoReviewed").asBoolean());
+        assertTrue(freeView.path("previewUrl").isNull());
+        String paidOrder = purchasePlus(viewer);
+
+        JsonNode results = body(perform(get("/api/search"), viewer, null).andExpect(status().isOk()));
+        var result = results.path("profiles").valueStream()
+                .filter(profile -> profile.path("id").asString().equals(ownerProfile.toString()))
+                .findFirst().orElseThrow();
+        URI preview = URI.create(result.path("previewUrl").asString());
+        assertEquals(PhotoDelivery.CONTENT_PATH + "/" + photo, preview.getPath());
+        assertTrue(preview.getQuery().startsWith("variant=BLURRED&"));
+        URI detailPreview = URI.create(body(perform(get(detail), viewer, null).andExpect(status().isOk()))
+                .path("profile").path("previewUrl").asString());
+        assertEquals(preview.getPath(), detailPreview.getPath());
+        perform(get(preview), viewer, null).andExpect(status().isOk())
+                .andExpect(content().contentType(MediaType.IMAGE_JPEG));
+        mvc.perform(get(preview)).andExpect(status().isUnauthorized());
+        perform(get(preview), other, null).andExpect(status().isForbidden());
+        perform(post(paidOrder + "/refund"), viewer, null).andExpect(status().isOk());
+        perform(get(preview), viewer, null).andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("PLUS_REQUIRED"));
+        purchasePlus(viewer);
+
+        jdbc.sql("UPDATE photos SET approval_status = 'REJECTED' WHERE id = :id").param("id", photo).update();
+        perform(get(preview), viewer, null).andExpect(status().isNotFound());
+        jdbc.sql("UPDATE photos SET approval_status = 'APPROVED' WHERE id = :id").param("id", photo).update();
+        perform(post("/api/blocks"), owner, target(viewerProfile)).andExpect(status().isNoContent());
+        perform(get(preview), viewer, null).andExpect(status().isNotFound());
+    }
+
+    @Test
     void discoveryInterestsChatBlocksAndReportsRespectThePair() throws Exception {
         var first = account("MEMBER");
         var second = account("MEMBER");
@@ -237,6 +315,8 @@ class PrivateApiAccessIntegrationTest {
         String interest = sent.path("id").asString();
         String decision = "{\"status\":\"ACCEPTED\"}";
         String messages = "/api/chats/" + interest + "/messages";
+        String callConfig = "/api/chats/" + interest + "/call-config";
+        perform(get(callConfig), first, null).andExpect(status().isNotFound());
         perform(get("/api/interests/sent"), first, null).andExpect(jsonPath("$[0].id").value(interest));
         perform(get("/api/interests/sent"), second, null).andExpect(jsonPath("$.length()").value(0));
         perform(get("/api/interests/received"), second, null).andExpect(jsonPath("$[0].id").value(interest));
@@ -245,6 +325,12 @@ class PrivateApiAccessIntegrationTest {
         perform(patch("/api/interests/" + interest), outsider, decision).andExpect(status().isNotFound());
         perform(get(messages), first, null).andExpect(status().isNotFound());
         perform(patch("/api/interests/" + interest), second, decision).andExpect(status().isOk());
+        perform(get(messages), first, null).andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("PLUS_REQUIRED"));
+        purchasePlus(first);
+        perform(get(callConfig), first, null).andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("PAIR_PLUS_REQUIRED"));
+        String secondOrder = purchasePlus(second);
 
         perform(get("/api/chats"), first, null).andExpect(jsonPath("$[0].id").value(interest));
         perform(get("/api/chats"), second, null).andExpect(jsonPath("$[0].id").value(interest));
@@ -252,8 +338,19 @@ class PrivateApiAccessIntegrationTest {
         String message = "{\"id\":\"" + UUID.randomUUID() + "\",\"text\":\"Hello from Anu\"}";
         perform(post(messages), first, message).andExpect(status().isCreated());
         perform(get(messages), second, null).andExpect(jsonPath("$.messages[0].text").value("Hello from Anu"));
+        perform(get(callConfig), first, null).andExpect(status().isOk())
+                .andExpect(header().string("Cache-Control", "no-store")).andExpect(jsonPath("$.iceServers").isArray());
+        perform(get(callConfig), second, null).andExpect(status().isOk());
+        perform(get(callConfig), outsider, null).andExpect(status().isNotFound());
         perform(get(messages), outsider, null).andExpect(status().isNotFound());
         perform(post(messages), outsider, message).andExpect(status().isNotFound());
+
+        perform(post(secondOrder + "/refund"), second, null).andExpect(status().isOk());
+        perform(get(messages), first, null).andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("PAIR_PLUS_REQUIRED"));
+        perform(post(messages), second, message).andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("PLUS_REQUIRED"));
+        perform(get(callConfig), first, null).andExpect(status().isForbidden());
 
         var report = "{\"profileId\":\"" + secondProfile + "\",\"reason\":\"SPAM\",\"reporterProfileId\":\""
                 + outsiderProfile + "\"}";
@@ -266,6 +363,232 @@ class PrivateApiAccessIntegrationTest {
         perform(get("/api/profiles/" + secondProfile), first, null).andExpect(status().isNotFound());
         perform(get("/api/chats"), second, null).andExpect(jsonPath("$.length()").value(0));
         perform(get(messages), first, null).andExpect(status().isNotFound());
+        perform(get(callConfig), first, null).andExpect(status().isNotFound());
+        perform(get(callConfig), second, null).andExpect(status().isNotFound());
+    }
+
+    @Test
+    void testBillingEnforcesOwnershipAndReversesAConfirmedPayment() throws Exception {
+        var member = account("MEMBER");
+        var other = account("MEMBER");
+        seedProfile(member, "Billing Member", "APPROVED");
+        UUID target = seedProfile(other, "=sample exported name", "APPROVED");
+        perform(put("/api/matching/shortlist/" + target), member, null).andExpect(status().isNoContent());
+        String base = "/api/billing";
+        String purchase = "{\"placeOfSupply\":\"TAMIL_NADU\"}";
+        String success = "{\"success\":true}";
+        perform(get(base + "/shortlist.csv"), member, null).andExpect(status().isForbidden());
+        mvc.perform(post(base + "/orders").session(member.session()).contentType(MediaType.APPLICATION_JSON).content(purchase))
+                .andExpect(status().isForbidden());
+        String id = body(perform(post(base + "/orders"), member, purchase)
+                .andExpect(status().isOk()).andExpect(jsonPath("$.totalPaise").value(35282))).path("id").asString();
+        String order = base + "/orders/" + id;
+        perform(post(base + "/orders"), member, purchase).andExpect(jsonPath("$.id").value(id));
+        perform(post(order + "/test-payment"), other, success).andExpect(status().isNotFound());
+        perform(get(order + "/invoice"), member, null).andExpect(status().isNotFound());
+        perform(post(order + "/refund"), member, null).andExpect(status().isConflict());
+        perform(post(order + "/test-payment"), member, "{\"success\":false}")
+                .andExpect(jsonPath("$.state").value("FAILED"));
+        perform(get(base + "/shortlist.csv"), member, null).andExpect(status().isForbidden());
+
+        String paidId = body(perform(post(base + "/orders"), member, purchase).andExpect(status().isOk())).path("id").asString();
+        String paid = base + "/orders/" + paidId;
+        assertNotEquals(id, paidId);
+        var confirmed = body(perform(post(paid + "/test-payment"), member, success)
+                .andExpect(jsonPath("$.state").value("PAID")));
+        perform(post(paid + "/test-payment"), member, success)
+                .andExpect(jsonPath("$.paidAt").value(confirmed.path("paidAt").asString()));
+        perform(get(base), member, null).andExpect(jsonPath("$.plusActive").value(true));
+        perform(get(base), other, null).andExpect(jsonPath("$.plusActive").value(false));
+        perform(get(base + "/shortlist.csv"), member, null).andExpect(status().isOk())
+                .andExpect(content().string(containsString("'=sample exported name")))
+                .andExpect(header().string("Cache-Control", "no-store"));
+        perform(get(base + "/shortlist.csv"), other, null).andExpect(status().isForbidden());
+        perform(get(paid + "/invoice"), member, null).andExpect(status().isOk())
+                .andExpect(content().string(containsString("Sample GST invoice")))
+                .andExpect(content().string(containsString("CGST (9%)")))
+                .andExpect(content().string(containsString("SGST (9%)")));
+        perform(get(paid + "/invoice"), other, null).andExpect(status().isNotFound());
+        perform(post(paid + "/refund"), other, null).andExpect(status().isNotFound());
+        var refunded = body(perform(post(paid + "/refund"), member, null).andExpect(jsonPath("$.state").value("REFUNDED")));
+        perform(post(paid + "/refund"), member, null)
+                .andExpect(jsonPath("$.refundedAt").value(refunded.path("refundedAt").asString()));
+        perform(get(base), member, null).andExpect(jsonPath("$.plusActive").value(false));
+        perform(get(base + "/shortlist.csv"), member, null).andExpect(status().isForbidden());
+        perform(get(paid + "/credit-note"), member, null).andExpect(status().isOk())
+                .andExpect(content().string(containsString("TINV-" + paidId)));
+    }
+
+    @Test
+    void matchingKeepsPrivateListsAndSharesOnlyOptedInVisibleVisits() throws Exception {
+        var first = account("MEMBER");
+        var second = account("MEMBER");
+        UUID firstProfile = seedProfile(first, "First Match", "APPROVED");
+        UUID secondProfile = seedProfile(second, "Second Match", "APPROVED");
+        jdbc.sql("UPDATE profiles SET gender = 'MALE' WHERE id = :id").param("id", secondProfile).update();
+
+        String dashboard = "/api/matching";
+        String settings = dashboard + "/settings";
+        String detail = "/api/profiles/" + secondProfile;
+        String shortlist = dashboard + "/shortlist/";
+        String searches = dashboard + "/searches";
+        perform(get(detail), first, null).andExpect(status().isOk())
+                .andExpect(jsonPath("$.porutham.status").value("DETAILS_REQUIRED"));
+        perform(get(dashboard), second, null).andExpect(jsonPath("$.visitors.length()").value(0));
+
+        perform(put(settings), first, """
+                {"birthStar":1,"birthPada":1,"shareVisits":true}
+                """).andExpect(status().isNoContent());
+        perform(put(settings), second, """
+                {"birthStar":3,"birthPada":2,"shareVisits":false}
+                """).andExpect(status().isNoContent());
+        perform(put(settings), first, """
+                {"birthStar":1,"shareVisits":true}
+                """).andExpect(status().isBadRequest());
+
+        perform(put(shortlist + firstProfile), first, null).andExpect(status().isNotFound());
+        perform(put(shortlist + secondProfile), first, null).andExpect(status().isNoContent());
+        perform(put(shortlist + secondProfile), first, null).andExpect(status().isNoContent());
+        var result = body(perform(get(detail), first, null).andExpect(status().isOk())
+                .andExpect(jsonPath("$.shortlisted").value(true))
+                .andExpect(jsonPath("$.porutham.checks.length()").value(10)));
+        var reciprocal = body(perform(get("/api/profiles/" + firstProfile), second, null)
+                .andExpect(status().isOk()).andExpect(jsonPath("$.shortlisted").value(false)));
+        assertEquals(result.path("porutham"), reciprocal.path("porutham"));
+        perform(get(detail), first, null).andExpect(status().isOk());
+        perform(get(dashboard), second, null)
+                .andExpect(jsonPath("$.visitors.length()").value(1))
+                .andExpect(jsonPath("$.visitors[0].profileId").value(firstProfile.toString()))
+                .andExpect(jsonPath("$.shortlist.length()").value(0));
+        perform(get(dashboard), first, null)
+                .andExpect(jsonPath("$.visitors.length()").value(0))
+                .andExpect(jsonPath("$.shortlist.length()").value(1));
+
+        perform(post(searches), first, """
+                {"name":"Chennai","filters":{"city":"Chennai","minAge":25,"size":5}}
+                """).andExpect(status().isNoContent());
+        String saved = body(perform(get(dashboard), first, null)
+                .andExpect(jsonPath("$.savedSearches[0].filters.city").value("Chennai"))
+                .andExpect(jsonPath("$.savedSearches[0].filters.size").doesNotExist()))
+                .path("savedSearches").get(0).path("id").asString();
+        perform(delete(searches + "/" + saved), second, null).andExpect(status().isNoContent());
+        perform(get(dashboard), second, null).andExpect(jsonPath("$.savedSearches.length()").value(0));
+        perform(get(dashboard), first, null).andExpect(jsonPath("$.savedSearches.length()").value(1));
+        perform(delete(searches + "/" + saved), first, null).andExpect(status().isNoContent());
+        perform(get(dashboard), first, null).andExpect(jsonPath("$.savedSearches.length()").value(0));
+
+        perform(put(settings), first, """
+                {"birthStar":1,"birthPada":1,"shareVisits":false}
+                """).andExpect(status().isNoContent());
+        perform(get(dashboard), second, null).andExpect(jsonPath("$.visitors.length()").value(0));
+        perform(put(settings), first, """
+                {"birthStar":1,"birthPada":1,"shareVisits":true}
+                """).andExpect(status().isNoContent());
+        perform(get(dashboard), second, null).andExpect(jsonPath("$.visitors.length()").value(0));
+        perform(get(detail), first, null).andExpect(status().isOk());
+        perform(post("/api/blocks"), second, target(firstProfile)).andExpect(status().isNoContent());
+        perform(get(detail), first, null).andExpect(status().isNotFound());
+        perform(get(dashboard), first, null).andExpect(jsonPath("$.shortlist.length()").value(0));
+        perform(get(dashboard), second, null).andExpect(jsonPath("$.visitors.length()").value(0));
+    }
+
+    @Test
+    void verifiedContactIsOnlyRevealedToTheOtherMemberAfterMutualConsent() throws Exception {
+        var first = account("MEMBER");
+        var second = account("MEMBER");
+        var outsider = account("MEMBER");
+        UUID firstProfile = seedProfile(first, "Contact Sender", "APPROVED");
+        UUID secondProfile = seedProfile(second, "Contact Recipient", "APPROVED");
+        seedProfile(outsider, "Unrelated Member", "APPROVED");
+        addPrivateEmail(first);
+        addPrivateEmail(second);
+        String firstPhone = "+12025550141";
+        String secondPhone = "+12025550142";
+        String privateNumber = "+12025550143";
+        markVerifiedPhone(first, firstPhone, "TWILIO");
+        markVerifiedPhone(second, secondPhone, "DEMO");
+        perform(put(CONTACT), first, """
+                {"contactNumber":"%s"}
+                """.formatted(privateNumber)).andExpect(status().isNoContent());
+        String firstDetail = "/api/profiles/" + firstProfile;
+        String secondDetail = "/api/profiles/" + secondProfile;
+        String firstSharing = firstDetail + "/contact-sharing";
+        String secondSharing = secondDetail + "/contact-sharing";
+
+        perform(get(firstDetail), second, null).andExpect(jsonPath("$.profile.verificationBadge").value("PHONE_VERIFIED"));
+        perform(get(secondDetail), first, null).andExpect(jsonPath("$.profile.verificationBadge").value("NONE"));
+        jdbc.sql("""
+                INSERT INTO identity_verifications (id, account_id, status, consent_version)
+                VALUES (:id, :account, 'VERIFIED', 'identity-v1')
+                """).param("id", UUID.randomUUID()).param("account", first.id()).update();
+        perform(get(firstDetail), second, null).andExpect(jsonPath("$.profile.verificationBadge").value("IDENTITY_VERIFIED"));
+        perform(get("/api/search"), first, null)
+                .andExpect(content().string(not(containsString(secondPhone))));
+        perform(get(secondSharing + "/number"), first, null).andExpect(status().isNotFound());
+
+        String interest = body(perform(post("/api/interests"), first, target(secondProfile))
+                .andExpect(status().isCreated())).path("id").asString();
+        perform(put(secondSharing), first, null).andExpect(status().isNotFound());
+        perform(patch("/api/interests/" + interest), second, """
+                {"status":"ACCEPTED"}
+                """).andExpect(status().isOk());
+        perform(put(secondSharing), first, null).andExpect(status().isConflict());
+        markVerifiedPhone(second, secondPhone, "TWILIO");
+
+        mvc.perform(put(secondSharing).session(first.session())).andExpect(status().isForbidden());
+        perform(get(secondSharing + "/number"), first, null).andExpect(status().isForbidden());
+        perform(put(secondSharing), outsider, null).andExpect(status().isNotFound());
+        perform(put(secondSharing), first, null).andExpect(status().isNoContent());
+        perform(get(secondSharing), first, null).andExpect(header().string("Cache-Control", "no-store"))
+                .andExpect(jsonPath("$.youAgreed").value(true)).andExpect(jsonPath("$.theyAgreed").value(false))
+                .andExpect(content().string(not(containsString(secondPhone))));
+        perform(get(firstSharing + "/number"), second, null).andExpect(status().isForbidden());
+        perform(get(secondSharing + "/number"), first, null).andExpect(status().isForbidden());
+        perform(put(firstSharing), second, null).andExpect(status().isNoContent());
+        perform(get(secondSharing + "/number"), first, null).andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("PLUS_REQUIRED"));
+        String firstOrder = purchasePlus(first);
+        purchasePlus(second);
+        perform(get(secondSharing + "/email"), first, null).andExpect(status().isForbidden());
+        perform(put(secondSharing + "/email"), first, null).andExpect(status().isNoContent());
+        perform(get(secondSharing + "/email"), first, null).andExpect(status().isForbidden());
+        perform(put(firstSharing + "/email"), second, null).andExpect(status().isNoContent());
+        perform(get(secondSharing + "/email"), first, null).andExpect(status().isOk())
+                .andExpect(jsonPath("$.email").value(fixtureEmail(second)));
+        perform(delete(firstSharing + "/email"), second, null).andExpect(status().isNoContent());
+        perform(get(secondSharing + "/email"), first, null).andExpect(status().isForbidden());
+
+        perform(get(secondSharing + "/number"), first, null).andExpect(status().isOk())
+                .andExpect(header().string("Cache-Control", "no-store")).andExpect(jsonPath("$.number").value(secondPhone));
+        perform(get(firstSharing + "/number"), second, null).andExpect(status().isOk())
+                .andExpect(jsonPath("$.number").value(firstPhone))
+                .andExpect(content().string(not(containsString(privateNumber))));
+        perform(get(firstDetail), second, null).andExpect(content().string(not(containsString(firstPhone))));
+        perform(get(firstSharing + "/number"), outsider, null).andExpect(status().isNotFound());
+
+        perform(delete(firstSharing), second, null).andExpect(status().isNoContent());
+        perform(get(secondSharing + "/number"), first, null).andExpect(status().isForbidden());
+        perform(put(firstSharing), second, null).andExpect(status().isNoContent());
+        jdbc.sql("UPDATE accounts SET phone_verified_at = phone_verified_at + interval '1 minute' WHERE id = :id")
+                .param("id", second.id()).update();
+        perform(get(secondSharing + "/number"), first, null).andExpect(status().isForbidden());
+        perform(get(firstSharing), second, null).andExpect(jsonPath("$.youAgreed").value(false));
+        perform(put(firstSharing), second, null).andExpect(status().isNoContent());
+        perform(post(firstOrder + "/refund"), first, null).andExpect(status().isOk());
+        perform(get(secondSharing + "/number"), first, null).andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("PLUS_REQUIRED"));
+        perform(post("/api/blocks"), first, target(secondProfile)).andExpect(status().isNoContent());
+        perform(get(secondSharing + "/number"), first, null).andExpect(status().isNotFound());
+        perform(get(firstSharing + "/number"), second, null).andExpect(status().isNotFound());
+        assertEquals(0L, jdbc.sql("SELECT count(*) FROM contact_sharing_consents WHERE interest_id = :id")
+                .param("id", UUID.fromString(interest)).query(Long.class).single());
+    }
+
+    private void markVerifiedPhone(Actor owner, String number, String method) {
+        jdbc.sql("UPDATE accounts SET phone_verified_at = now(), phone_verification_method = :method WHERE id = :id")
+                .param("id", owner.id()).param("method", method).update();
+        jdbc.sql("UPDATE account_private SET verified_phone_encrypted = :phone WHERE account_id = :id")
+                .param("id", owner.id()).param("phone", crypto.encryptContactNumber(number)).update();
     }
 
     @Test
@@ -274,21 +597,25 @@ class PrivateApiAccessIntegrationTest {
         var candidate = account("MEMBER");
         var admin = account("ADMIN");
         UUID firstProfile = seedProfile(reporter, "Anu Test", "APPROVED");
-        UUID pending = seedProfile(candidate, "Dev Test", "PENDING");
+        UUID pending = seedProfile(candidate, "anu  TEST", "PENDING");
         UUID report = UUID.randomUUID();
         jdbc.sql("""
                 INSERT INTO reports (id, reporter_profile_id, reported_profile_id, reason)
                 VALUES (:id, :first, :second, 'SPAM')
                 """).param("id", report).param("first", firstProfile).param("second", pending).update();
-        perform(put(PREFERENCES), candidate, "{\"preferredCity\":\"Chennai\"}").andExpect(status().isOk());
         UUID photo = upload(candidate, image());
-        String approved = "{\"status\":\"APPROVED\"}";
+        perform(put(PREFERENCES), candidate, "{\"preferredCity\":\"Chennai\"}").andExpect(status().isOk());
+        String approved = """
+                {"status":"APPROVED","reason":"Checked that the two accounts belong to different members."}
+                """;
         perform(get("/api/admin/session"), admin, null).andExpect(jsonPath("$.role").value("ADMIN"));
         perform(get("/api/admin/photos/pending"), admin, null)
                 .andExpect(jsonPath("$[?(@.id == '%s')]".formatted(photo)).isNotEmpty());
         perform(get("/api/admin/profiles/pending"), admin, null)
                 .andExpect(jsonPath("$[?(@.id == '%s')]".formatted(pending)).isNotEmpty());
-        perform(patch("/api/admin/photos/" + photo), admin, approved).andExpect(status().isNoContent());
+        perform(patch("/api/admin/photos/" + photo), admin, """
+                {"status":"APPROVED","photoChecksConfirmed":true}
+                """).andExpect(status().isNoContent());
         perform(patch("/api/admin/profiles/" + pending), admin, approved).andExpect(status().isNoContent());
         perform(get("/api/admin/audit"), admin, null)
                 .andExpect(jsonPath("$[?(@.targetId == '%s')]".formatted(pending)).isNotEmpty());
@@ -380,11 +707,27 @@ class PrivateApiAccessIntegrationTest {
         return id;
     }
 
+    private String purchasePlus(Actor member) throws Exception {
+        String orders = "/api/billing/orders";
+        String id = body(perform(post(orders), member, "{\"placeOfSupply\":\"TAMIL_NADU\"}")
+                .andExpect(status().isOk())).path("id").asString();
+        String order = orders + "/" + id;
+        perform(post(order + "/test-payment"), member, "{\"success\":true}")
+                .andExpect(status().isOk()).andExpect(jsonPath("$.state").value("PAID"));
+        return order;
+    }
+
     private void addPrivateEmail(Actor member) {
+        String email = fixtureEmail(member);
         jdbc.sql("""
                 INSERT INTO account_private (account_id, email_encrypted, email_hash)
-                VALUES (:id, 'fixture-encrypted-email', :hash)
-                """).param("id", member.id()).param("hash", member.id().toString()).update();
+                VALUES (:id, :email, :hash)
+                """).param("id", member.id()).param("email", crypto.encrypt(email))
+                .param("hash", crypto.hashForLookup(email)).update();
+    }
+
+    private String fixtureEmail(Actor member) {
+        return member.id() + "@example.test";
     }
 
     private String encryptedNumber(Actor member) {

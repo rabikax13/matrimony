@@ -3,6 +3,7 @@ package com.rabi.matrimony;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDate;
 import java.time.ZoneId;
@@ -18,16 +19,18 @@ class ProfileService {
 
     private static final String PROFILE_FIELDS = """
             id, full_name, gender, date_of_birth, marital_status, height_cm, city, education,
-            occupation, annual_income, about_me, approval_status, review_confirmed, created_at, updated_at
+            occupation, annual_income, about_me, approval_status, review_confirmed, moderation_reason, created_at, updated_at
             """;
 
     private final JdbcClient jdbc;
 
     private final ContactNumberFilter contactFilter;
+    private final AutomaticProfileModeration automaticModeration;
 
-    ProfileService(JdbcClient jdbc, ContactNumberFilter contactFilter) {
+    ProfileService(JdbcClient jdbc, ContactNumberFilter contactFilter, AutomaticProfileModeration automaticModeration) {
         this.jdbc = jdbc;
         this.contactFilter = contactFilter;
+        this.automaticModeration = automaticModeration;
     }
 
     ProfileResponse get(UUID accountId) {
@@ -58,21 +61,24 @@ class ProfileService {
                 SET full_name = :fullName, gender = :gender, date_of_birth = :dateOfBirth,
                     marital_status = :maritalStatus, height_cm = :heightCm, city = :city,
                     education = :education, occupation = :occupation, annual_income = :annualIncome,
-                    about_me = :aboutMe, approval_status = 'DRAFT', review_confirmed = false, updated_at = CURRENT_TIMESTAMP
+                    about_me = :aboutMe, approval_status = 'DRAFT', review_confirmed = false,
+                    automatically_approved = false, moderation_reason = NULL, updated_at = CURRENT_TIMESTAMP
                 WHERE account_id = :accountId
                 RETURNING
                 """ + PROFILE_FIELDS);
         return save(update, accountId, request).optional().orElseThrow(this::profileNotFound);
     }
 
-    void confirmReview(UUID accountId) {
-        int confirmed = jdbc.sql("""
+    @Transactional
+    public void confirmReview(UUID accountId) {
+        var confirmed = jdbc.sql("""
                 UPDATE profiles p SET review_confirmed = true
                 WHERE p.account_id = :accountId AND p.approval_status IN ('PENDING', 'APPROVED')
                   AND EXISTS (SELECT 1 FROM photos ph WHERE ph.profile_id = p.id
                               AND ph.approval_status IN ('PENDING', 'APPROVED'))
-                """).param("accountId", accountId).update();
-        if (confirmed == 0) {
+                RETURNING p.id
+                """).param("accountId", accountId).query(UUID.class).optional();
+        if (confirmed.isEmpty()) {
             boolean submitted = jdbc.sql("""
                     SELECT EXISTS (SELECT 1 FROM profiles
                     WHERE account_id = :accountId AND approval_status IN ('PENDING', 'APPROVED'))
@@ -84,6 +90,7 @@ class ProfileService {
             throw new ProfileFailure(HttpStatus.CONFLICT, new ApiError("PROFILE_REVIEW_REQUIRED",
                     "Submit your profile for review before saving it.", Map.of()));
         }
+        automaticModeration.evaluate(confirmed.orElseThrow());
     }
 
     private JdbcClient.MappedQuerySpec<ProfileResponse> save(

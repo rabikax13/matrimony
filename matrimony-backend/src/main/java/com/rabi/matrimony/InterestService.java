@@ -48,7 +48,8 @@ class InterestService {
             UUID interestId = created.get();
             jdbc.sql("""
                     SELECT priv.email_encrypted FROM account_private priv
-                    JOIN profiles p ON p.account_id = priv.account_id WHERE p.id = :receiver
+                    JOIN profiles p ON p.account_id = priv.account_id
+                    WHERE p.id = :receiver AND priv.email_encrypted IS NOT NULL
                     """).param("receiver", receiver).query(String.class).optional()
                     .ifPresent(email -> events.publishEvent(new InterestEmailAlert.InterestCreated(interestId, email)));
             return new InterestLink(interestId, Status.PENDING, true);

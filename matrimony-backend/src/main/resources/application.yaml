@@ -16,6 +16,21 @@ spring:
       max-request-size: 6MB
 
 app:
+  payments:
+    mode: "${PAYMENTS_MODE:}"
+    razorpay-key-id: "${RAZORPAY_TEST_KEY_ID:}"
+    razorpay-key-secret: "${RAZORPAY_TEST_KEY_SECRET:}"
+  calls:
+    turn-urls: "${CALL_TURN_URLS:}"
+    turn-secret: "${CALL_TURN_SECRET:}"
+  trust:
+    demo: "${VERIFICATION_DEMO:false}"
+    twilio-service-sid: "${TWILIO_VERIFY_SERVICE_SID:}"
+    twilio-key: "${TWILIO_API_KEY:}"
+    twilio-secret: "${TWILIO_API_SECRET:}"
+    twilio-template-sid: "${TWILIO_VERIFY_TEMPLATE_SID:}"
+    didit-key: "${DIDIT_API_KEY:}"
+    didit-workflow: "${DIDIT_WORKFLOW_ID:}"
   mail:
     frontend-url: "${MATRIMONY_FRONTEND_URL:http://localhost:5173}"
   admin:

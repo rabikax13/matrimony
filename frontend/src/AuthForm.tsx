@@ -1,14 +1,19 @@
 import { useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import { AuthError, landingPage, postAuth, readSession } from './auth'
+import type { AuthContact } from './auth'
 
-const CONSENT_VERSION = 'signup-v1'
-type Field = 'email' | 'code' | 'consentAccepted' | 'marriageIntentConfirmed'
+const CONSENT_VERSION = 'signup-v2'
+type Method = 'email' | 'mobile'
+type Field = Method | 'code' | 'consentAccepted' | 'marriageIntentConfirmed'
 
 function AuthForm({ mode }: { mode: 'signup' | 'login' }) {
   const isSignup = mode === 'signup'
-  const [step, setStep] = useState<'email' | 'code' | 'authenticator'>('email')
+  const [step, setStep] = useState<'contact' | 'code' | 'authenticator'>('contact')
+  const [method, setMethod] = useState<Method>('email')
   const [email, setEmail] = useState('')
+  const [mobile, setMobile] = useState('')
+  const [demoMobile, setDemoMobile] = useState(false)
   const [code, setCode] = useState('')
   const [busy, setBusy] = useState(false)
   const [consentAccepted, setConsentAccepted] = useState(false)
@@ -19,6 +24,7 @@ function AuthForm({ mode }: { mode: 'signup' | 'login' }) {
   const [resendUntil, setResendUntil] = useState(0)
   const [secondsLeft, setSecondsLeft] = useState(0)
   const codeInput = useRef<HTMLInputElement>(null)
+  const contact: AuthContact = method === 'email' ? { email: email.trim() } : { mobile: '+91' + mobile }
 
   useEffect(() => {
     if (!resendUntil) return
@@ -47,12 +53,12 @@ function AuthForm({ mode }: { mode: 'signup' | 'login' }) {
       await action()
     } catch (failure) {
       if (failure instanceof AuthError && failure.body.code === 'ADMIN_CHALLENGE_EXPIRED') {
-        setStep('email')
+        setStep('contact')
         setCode('')
       }
       const fields = failure instanceof AuthError ? failure.body.fieldErrors : undefined
-      const visibleFields: Field[] = field === 'email' && isSignup && step === 'email'
-        ? ['email', 'consentAccepted', 'marriageIntentConfirmed']
+      const visibleFields: Field[] = field === method && isSignup && step === 'contact'
+        ? [method, 'consentAccepted', 'marriageIntentConfirmed']
         : [field]
       const errors: Partial<Record<Field, string>> = {}
       for (const key of visibleFields) {
@@ -64,7 +70,7 @@ function AuthForm({ mode }: { mode: 'signup' | 'login' }) {
         codeInput.current?.focus()
       }
       if (Object.keys(errors).length) setFieldErrors(errors)
-      else setError(fields?.consentVersion?.[0] ??
+      else setError(fields?.singleContact?.[0] ?? fields?.consentVersion?.[0] ??
         (failure instanceof Error ? failure.message : 'Something went wrong. Please try again.'))
     } finally {
       setBusy(false)
@@ -76,19 +82,17 @@ function AuthForm({ mode }: { mode: 'signup' | 'login' }) {
     const resend = step === 'code'
     if (resend && secondsLeft > 0) return
     void run(async () => {
-      const address = email.trim()
       const result = isSignup && !resend
-        ? await postAuth('signup', { email: address, consentAccepted, marriageIntentConfirmed, consentVersion: CONSENT_VERSION })
-        : await postAuth(isSignup ? 'resend-otp' : 'login', { email: address })
+        ? await postAuth('signup', { ...contact, consentAccepted, marriageIntentConfirmed, consentVersion: CONSENT_VERSION })
+        : await postAuth(isSignup ? 'resend-otp' : 'login', contact)
+      setDemoMobile(result.demoMobile)
       const wait = result.retryAfter > 0 ? result.retryAfter : 60
       setResendUntil(Date.now() + wait * 1000)
       setSecondsLeft(wait)
-      setEmail(address)
       setCode('')
       setStep('code')
-      if (resend) setNotice('Request accepted. Use the latest email for this address.')
-      codeInput.current?.focus()
-    }, 'email')
+      if (resend) setNotice('Request accepted. Use the latest code.')
+    }, method)
   }
 
   function verify(event: FormEvent<HTMLFormElement>) {
@@ -96,19 +100,17 @@ function AuthForm({ mode }: { mode: 'signup' | 'login' }) {
     void run(async () => {
       const result = step === 'authenticator'
         ? await postAuth('admin/verify-totp', { code })
-        : await postAuth(isSignup ? 'verify-otp' : 'login/verify-otp', { email, code })
+        : await postAuth(isSignup ? 'verify-otp' : 'login/verify-otp', { ...contact, code })
       setCode('')
-      if (isSignup) {
-        window.location.replace('/profile')
-      } else if (result.needsAuthenticator) {
+      if (result.needsAuthenticator) {
         setStep('authenticator')
       } else {
         const session = await readSession()
         if (session) {
-          window.location.replace(await landingPage(session))
+          window.location.replace(isSignup ? '/profile' : await landingPage(session))
           return
         }
-        setStep('email')
+        setStep('contact')
         setError('Your session could not be saved. Allow cookies and request a new code.')
       }
     }, 'code')
@@ -129,9 +131,7 @@ function AuthForm({ mode }: { mode: 'signup' | 'login' }) {
           <button disabled={busy}>Verify administrator</button>
         </form>
         {error && <p className="error" role="alert">{error}</p>}
-        {!isSignup && new URLSearchParams(window.location.search).get('account') === 'deleted' &&
-        <p className="erasure-notice" role="status">Your account was deleted. Any remaining photo copies are queued for removal.</p>}
-      <p className="switch-page"><a href="/login">Start sign-in again</a></p>
+        <p className="switch-page"><a href="/login">Start sign-in again</a></p>
       </>
     )
   }
@@ -142,24 +142,47 @@ function AuthForm({ mode }: { mode: 'signup' | 'login' }) {
         ? (isSignup ? 'Enter your signup code' : 'Enter your login code')
         : (isSignup ? 'Create your account' : 'Sign in')}</h1>
       {!isSignup && new URLSearchParams(window.location.search).get('account') === 'deleted' &&
-        <p className="erasure-notice" role="status">Your account was deleted. Any remaining photo copies are queued for removal.</p>}
+        <p className="erasure-notice" role="status">Your account was deleted. Remaining photos and hosted identity checks are queued for removal.</p>}
       <p className="switch-page">
         {isSignup
-          ? <>Already verified your email? <a href="/login">Sign in</a>.</>
+          ? <>Already have an account? <a href="/login">Sign in</a>.</>
           : <>First time here? <a href="/signup">Create an account</a> to get your signup code.</>}
       </p>
-      {step === 'email' ? (
+      {step === 'contact' ? (
         <form onSubmit={requestCode} aria-busy={busy}>
-          <p>{isSignup ? 'Enter your email to create an account.' : 'Enter the email address you verified during signup.'}</p>
-          <label htmlFor="email">Email address</label>
-          <input id="email" type="email" autoComplete="email" required readOnly={busy}
-            value={email} onChange={(event) => { setEmail(event.target.value); clearMessages() }}
-            aria-invalid={Boolean(fieldErrors.email)} aria-describedby={fieldErrors.email ? 'email-error' : undefined} />
-          {fieldErrors.email && <p id="email-error" className="error" role="alert">{fieldErrors.email}</p>}
+          <fieldset className="auth-contact-options">
+            <legend>{isSignup ? 'How would you like to verify your account?' : 'How did you create your account?'}</legend>
+            <label><input type="radio" name="auth-method" value="email" checked={method === 'email'}
+              disabled={busy} onChange={() => { setMethod('email'); clearMessages() }} /> Continue with email</label>
+            <label><input type="radio" name="auth-method" value="mobile" checked={method === 'mobile'}
+              disabled={busy} onChange={() => { setMethod('mobile'); clearMessages() }} /> Continue with mobile</label>
+          </fieldset>
+          {method === 'email' ? <>
+            <label htmlFor="email">Email address</label>
+            <input id="email" type="email" autoComplete="email" required readOnly={busy}
+              maxLength={254} value={email} onChange={event => { setEmail(event.target.value); clearMessages() }}
+              aria-invalid={Boolean(fieldErrors.email)} aria-describedby={fieldErrors.email ? 'email-error' : undefined} />
+            {fieldErrors.email && <p id="email-error" className="error" role="alert">{fieldErrors.email}</p>}
+          </> : <>
+            <label htmlFor="mobile">Indian mobile number</label>
+            <div className="auth-mobile-input">
+              <span aria-hidden="true">+91</span>
+              <input id="mobile" type="tel" autoComplete="tel-national" inputMode="numeric" required
+                placeholder="10-digit mobile number" pattern="[6-9][0-9]{9}" readOnly={busy} value={mobile}
+                onChange={event => {
+                  setMobile(event.target.value.trim().replace(/^\+91/, '').replace(/[ ().-]/g, ''))
+                  clearMessages()
+                }}
+                aria-invalid={Boolean(fieldErrors.mobile)}
+                aria-describedby={fieldErrors.mobile ? 'mobile-hint mobile-error' : 'mobile-hint'} />
+            </div>
+            <p id="mobile-hint" className="field-hint">India (+91). Enter the 10-digit mobile number.</p>
+            {fieldErrors.mobile && <p id="mobile-error" className="error" role="alert">{fieldErrors.mobile}</p>}
+          </>}
           {isSignup && (
             <fieldset className="signup-confirmations">
               <legend>Before you sign up</legend>
-              <p id="signup-notice">We use your email to verify your account and sign you in. We save your signup IP and keep access logs for security.</p>
+              <p id="signup-notice">We verify the email or mobile number you choose. We use it for account security and keep a record of your consent and signup IP.</p>
               <p>Read the <a href="/privacy" target="_blank" rel="noopener">Privacy policy</a> and{' '}
                 <a href="/terms" target="_blank" rel="noopener">Terms of use</a> before you continue.</p>
               <label className="checkbox-row">
@@ -184,34 +207,37 @@ function AuthForm({ mode }: { mode: 'signup' | 'login' }) {
         </form>
       ) : (
         <form onSubmit={verify} aria-busy={busy}>
-          <p>
-            {isSignup ? 'For a pending signup, look for ' : 'For an already verified email address, look for '}
+          {method === 'email' ? <p>
+            {isSignup ? 'For a pending signup, look for ' : 'For a verified email address, look for '}
             <strong>{isSignup ? 'Your Matrimony verification code' : 'Your Matrimony login code'}</strong>
-            {' addressed to '}<strong>{email}</strong>. Use the newest code within 10 minutes.
-          </p>
+            {' addressed to '}<strong>{email.trim()}</strong>.
+          </p> : demoMobile ? <p>
+            Demo mode sends the code to <strong>mobile-auth@example.test</strong> in local Mailpit.
+            {' '}Look for the latest message for the number ending in <strong>{mobile.slice(-4)}</strong>. No SMS is sent.
+          </p> : <p>
+            Check for a text message sent to <strong>+91 ••••••{mobile.slice(-4)}</strong>.
+          </p>}
+          <p className="field-hint">Use the latest six-digit code within 10 minutes.</p>
           <label htmlFor="code">{isSignup ? 'Verification code' : 'Login code'}</label>
           <input ref={codeInput} id="code" type="text" inputMode="numeric" autoComplete="one-time-code"
             pattern="[0-9]{6}" required readOnly={busy}
             value={code} onChange={(event) => { setCode(event.target.value.replace(/\s/g, '')); clearMessages() }}
             aria-invalid={Boolean(fieldErrors.code)} aria-describedby={fieldErrors.code ? 'code-error' : undefined} />
           {fieldErrors.code && <p id="code-error" className="error" role="alert">{fieldErrors.code}</p>}
-          <button disabled={busy}>{isSignup ? 'Verify email' : 'Verify and sign in'}</button>
+          <button disabled={busy}>{isSignup ? (method === 'email' ? 'Verify email' : 'Verify mobile') : 'Verify and sign in'}</button>
           <div className="actions">
             <button type="button" onClick={() => requestCode()} disabled={busy || secondsLeft > 0}>
               {secondsLeft > 0 ? `Resend in ${secondsLeft}s` : 'Request a new code'}
             </button>
             <button type="button" onClick={() => {
-              setStep('email')
-              setEmail('')
+              setStep('contact')
               setCode('')
-              setConsentAccepted(false)
-              setMarriageIntentConfirmed(false)
               setResendUntil(0)
               setSecondsLeft(0)
               clearMessages()
-            }} disabled={busy}>Change email</button>
+            }} disabled={busy}>Change {method === 'email' ? 'email' : 'number'}</button>
           </div>
-          {fieldErrors.email && <p className="error" role="alert">{fieldErrors.email}</p>}
+          {fieldErrors[method] && <p className="error" role="alert">{fieldErrors[method]}</p>}
         </form>
       )}
       {error && <p className="error" role="alert">{error}</p>}

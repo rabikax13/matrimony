@@ -20,9 +20,11 @@ class PreferencesService {
             """;
 
     private final JdbcClient jdbc;
+    private final AutomaticProfileModeration automaticModeration;
 
-    PreferencesService(JdbcClient jdbc) {
+    PreferencesService(JdbcClient jdbc, AutomaticProfileModeration automaticModeration) {
         this.jdbc = jdbc;
+        this.automaticModeration = automaticModeration;
     }
 
     PartnerPreferences get(UUID accountId) {
@@ -59,7 +61,7 @@ class PreferencesService {
                     "Submit your profile for review and select Save profile before setting preferences.", Map.of()));
         }
 
-        return jdbc.sql("INSERT INTO partner_preferences (id, profile_id, " + FIELDS + ") " + """
+        var saved = jdbc.sql("INSERT INTO partner_preferences (id, profile_id, " + FIELDS + ") " + """
                 VALUES (:id, :profileId, :gender, :minAge, :maxAge, :minHeight, :maxHeight, :city, :education, :maritalStatus)
                 ON CONFLICT (profile_id) DO UPDATE SET
                     preferred_gender = EXCLUDED.preferred_gender,
@@ -80,6 +82,8 @@ class PreferencesService {
                 .param("education", normalize(preferences.preferredEducation()))
                 .param("maritalStatus", normalize(preferences.preferredMaritalStatus()))
                 .query(PartnerPreferences.class).single();
+        automaticModeration.evaluate(profile.id());
+        return saved;
     }
 
     private record PreferenceOwner(UUID id, boolean reviewConfirmed) {}

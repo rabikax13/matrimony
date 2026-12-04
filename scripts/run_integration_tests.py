@@ -117,6 +117,7 @@ def start_services(directory, processes, browser):
     return {
         **env,
         "MATRIMONY_E2E_ENABLED": "true",
+        "VERIFICATION_DEMO": "true",
         "MATRIMONY_E2E_ADMIN_ID": account,
         "MATRIMONY_E2E_ADMIN_SECRET": admin_secret,
         "MATRIMONY_E2E_MAIL_URL": mail_url,

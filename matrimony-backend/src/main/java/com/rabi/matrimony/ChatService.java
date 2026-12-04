@@ -30,36 +30,42 @@ class ChatService {
               AND my_account.status = 'ACTIVE' AND other_account.status = 'ACTIVE'
               AND my_account.role = 'MEMBER' AND other_account.role = 'MEMBER' AND
             """ + MemberSafetyService.visiblePair("mine.id", "other.id");
-    private static final String ROOM_COLUMNS = "SELECT i.id, mine.id AS my_profile_id, other.id AS other_profile_id, other.full_name AS other_name ";
+    private static final String OWN_PLUS = BillingService.activePlus("my_account.id");
+    private static final String OTHER_PLUS = BillingService.activePlus("other_account.id");
+    private static final String ROOM_COLUMNS = """
+            SELECT i.id, mine.id AS my_profile_id, other.id AS other_profile_id, other.full_name AS other_name,
+            """ + OWN_PLUS + " AS your_plus, (" + OWN_PLUS + " AND " + OTHER_PLUS + ") AS chat_available ";
     private static final String MESSAGE_COLUMNS = "id, sender_profile_id, message_text AS text, created_at";
 
     private final JdbcClient jdbc;
     private final ApprovedMemberProfiles profiles;
     private final ContactNumberFilter contactFilter;
     private final ApplicationEventPublisher events;
+    private final BillingService billing;
 
     ChatService(JdbcClient jdbc, ApprovedMemberProfiles profiles, ContactNumberFilter contactFilter,
-                ApplicationEventPublisher events) {
+                ApplicationEventPublisher events, BillingService billing) {
         this.jdbc = jdbc;
         this.profiles = profiles;
         this.contactFilter = contactFilter;
         this.events = events;
+        this.billing = billing;
     }
 
     List<Room> rooms(UUID accountId) {
         profiles.requireViewer(accountId);
         return jdbc.sql(ROOM_COLUMNS + ACTIVE_PAIR
                         + " ORDER BY i.responded_at DESC, i.id DESC")
-                .param("accountId", accountId).query(Room.class).list();
+                .param("accountId", accountId).param("plusProvider", billing.provider()).query(Room.class).list();
     }
 
     boolean canAccess(UUID accountId, UUID chatId) {
-        return room(accountId, chatId).isPresent();
+        return room(accountId, chatId).filter(Room::chatAvailable).isPresent();
     }
 
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public History history(UUID accountId, UUID chatId, UUID before) {
-        var room = room(accountId, chatId).orElseThrow(ChatService::unavailable);
+        var room = requireRoom(accountId, chatId);
         String sql = "SELECT " + MESSAGE_COLUMNS + " FROM chat_messages WHERE interest_id = :chatId";
         if (before != null) {
             sql += """
@@ -79,7 +85,7 @@ class ChatService {
 
     @Transactional
     public StoredMessage send(UUID accountId, UUID chatId, Draft draft) {
-        var room = room(accountId, chatId).orElseThrow(ChatService::unavailable);
+        var room = requireRoom(accountId, chatId);
         String text = draft == null || draft.text() == null ? "" : draft.text().strip();
         if (draft == null || draft.id() == null || text.isBlank() || text.length() > MAX_MESSAGE_LENGTH
                 || text.indexOf('\0') >= 0) {
@@ -95,20 +101,19 @@ class ChatService {
                 INSERT INTO chat_messages (id, interest_id, sender_profile_id, message_text)
                 SELECT :messageId, i.id, mine.id, :text
                 """ + ACTIVE_PAIR + """
-                  AND i.id = :chatId
+                  AND i.id = :chatId AND
+                """ + OWN_PLUS + " AND " + OTHER_PLUS + " " + """
                 ON CONFLICT (id) DO NOTHING
                 RETURNING
                 """ + MESSAGE_COLUMNS)
                 .param("messageId", draft.id()).param("accountId", accountId).param("chatId", chatId)
-                .param("text", text).query(Message.class).optional();
+                .param("plusProvider", billing.provider()).param("text", text).query(Message.class).optional();
         if (inserted.isPresent()) {
             var message = inserted.get();
             events.publishEvent(new Posted(chatId, message));
             return new StoredMessage(message, true);
         }
-        if (!canAccess(accountId, chatId)) {
-            throw unavailable();
-        }
+        requireRoom(accountId, chatId);
         var existing = jdbc.sql("SELECT " + MESSAGE_COLUMNS + """
                  FROM chat_messages WHERE id = :id AND interest_id = :chatId AND sender_profile_id = :sender
                 """).param("id", draft.id()).param("chatId", chatId).param("sender", room.myProfileId())
@@ -117,10 +122,21 @@ class ChatService {
         return new StoredMessage(existing, false);
     }
 
+    Room requireRoom(UUID accountId, UUID chatId) {
+        var room = room(accountId, chatId).orElseThrow(ChatService::unavailable);
+        if (!room.yourPlus()) {
+            throw error(HttpStatus.FORBIDDEN, "PLUS_REQUIRED", "Matrimony Plus unlocks messages and calls.");
+        }
+        if (!room.chatAvailable()) {
+            throw error(HttpStatus.FORBIDDEN, "PAIR_PLUS_REQUIRED", "Both members need active Plus for messages and calls.");
+        }
+        return room;
+    }
+
     private Optional<Room> room(UUID accountId, UUID chatId) {
         return jdbc.sql(ROOM_COLUMNS + ACTIVE_PAIR
                         + " AND i.id = :chatId")
-                .param("accountId", accountId).param("chatId", chatId).query(Room.class).optional();
+                .param("accountId", accountId).param("chatId", chatId).param("plusProvider", billing.provider()).query(Room.class).optional();
     }
 
     private static ProfileService.ProfileFailure unavailable() {
@@ -133,7 +149,7 @@ class ChatService {
 
     record Draft(UUID id, String text) {}
     record Message(UUID id, UUID senderProfileId, String text, OffsetDateTime createdAt) {}
-    record Room(UUID id, UUID myProfileId, UUID otherProfileId, String otherName) {}
+    record Room(UUID id, UUID myProfileId, UUID otherProfileId, String otherName, boolean yourPlus, boolean chatAvailable) {}
     record History(Room room, List<Message> messages, UUID nextBefore) {}
     record StoredMessage(Message message, boolean inserted) {}
     record Posted(UUID chatId, Message message) {}

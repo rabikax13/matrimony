@@ -19,6 +19,7 @@ record ProfileResponse(
         String aboutMe,
         String approvalStatus,
         boolean reviewConfirmed,
+        String moderationReason,
         OffsetDateTime createdAt,
         OffsetDateTime updatedAt) {
 }

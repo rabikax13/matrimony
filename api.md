@@ -2,7 +2,7 @@
 
 ## 1. Authentication
 
-V1 uses email OTP and a server-side Spring Security session. The React app sends
+Members sign in with email or Indian mobile OTP and a server-side Spring Security session. The React app sends
 same-origin API requests and keeps the session cookie in the browser. In
 local development Vite forwards `/api` to Spring Boot. In deployment, serve
 the frontend and API through the same HTTPS origin and use `index.html` as
@@ -31,9 +31,9 @@ account screen checks the session before it shows account data.
   `SESSION_COOKIE_SECURE=true` and send HSTS from the HTTPS edge for the
   frontend too. The session cookie is HttpOnly and uses SameSite=Lax.
 
-Signup requires `email`, `consentAccepted: true`,
-`marriageIntentConfirmed: true`, and `consentVersion: "signup-v1"`.
-The signup notice explains that the email is used for verification and
+Signup requires exactly one of `email` or `mobile`, plus `consentAccepted: true`,
+`marriageIntentConfirmed: true`, and `consentVersion: "signup-v2"`.
+The signup notice explains that the chosen contact method is used for verification and
 sign-in, and that signup IP and access logs are kept for security. Missing or
 false confirmations produce field errors. Signup saves the notice version,
 both confirmations, the server timestamp, and the observed IP. Old accounts
@@ -58,12 +58,14 @@ login and signup resend, and a separate limit of 30 requests per minute across
 signup and login verification. The API returns HTTP 429 with a `Retry-After`
 header. Code requests return a generic HTTP 202 with a 60-second resend hint in
 `Retry-After`. This allows the interface to display the cooldown without
-revealing whether an account exists. After the cooldown, resending replaces
-the previous code. Signup can resume for a pending email after the cooldown.
-Login codes are sent only to accounts with a verified email.
+revealing whether an account exists. After the cooldown, email and demo mobile requests generate a new code. A live
+SMS provider can reuse its current code until it expires. Signup can resume for a pending credential after the cooldown.
+Login uses the email address or mobile number enrolled on the account.
 Five wrong attempts invalidate a code.
 
-For local testing, use the IPv4 Mailpit inbox at `http://127.0.0.1:8025` when
+In the V2 Docker demo, email signup and sign-in codes reach Mailpit on port 8027.
+Mobile demo codes appear in the same inbox under `mobile-auth@example.test`.
+For a standalone development setup, use the IPv4 Mailpit inbox at `http://127.0.0.1:8025` when
 SMTP points to `127.0.0.1:1025`. Use the newest email for the displayed
 address and the current action (signup verification or login).
 The IP limits are held in memory per backend process. When deploying behind a
@@ -84,8 +86,9 @@ headers.
 
 ### First signup
 
-Verifying the signup email code activates the member account and opens an
-authenticated session. The browser then opens the profile setup page.
+Verifying the signup code activates the member account and opens an
+authenticated session. Mobile sign-in accepts an Indian mobile number in
+`+91` format or as ten local digits. The browser then opens the profile setup page.
 API clients should keep the replacement session cookie from the successful
 HTTP 204 response and fetch a fresh CSRF token for later writes.
 
@@ -221,19 +224,23 @@ calls `POST /api/profiles/me/submit` to mark the profile pending. Submission
 requires a photo with pending or approved status. **Save profile** then
 calls `POST /api/profiles/me/confirm-review`, unlocking the partner preferences
 form. The owner profile response includes `approvalStatus` and `reviewConfirmed`.
-Saving preferences ends with a confirmation and a link to the account page.
-The old `/photos` URL redirects to the photo card.
+Saving preferences runs the automatic profile checks. Complete profiles with
+a sanitized photo can go live before the photo is approved. Matching a submitted
+profile on normalized full name and date of birth, or reusing an exact processed
+photo across accounts, sends the profile to the admin queue. These checks find
+exact matches and need human judgment for cases such as two people who share a
+name and birth date. Edits return the profile to draft and require resubmission.
 
-Administrators review pending photos and profiles at `/admin/review`. Profile
-approval requires the member's saved preferences, profile confirmation,
-and an approved photo. Rejection requires a reason. Profile edits return the
-profile to draft and require a new submission and confirmation.
+Admins review pending photos separately at `/admin/review`. A photograph
+stays private while awaiting content review. An admin who overrides a duplicate
+flag must give a reason. Rejections also require a reason.
+The old `/photos` URL redirects to the profile photo card.
 
 Admin routes include `GET /api/admin/photos/pending`,
 `GET /api/admin/profiles/pending`, `PATCH /api/admin/photos/{id}`,
 `PATCH /api/admin/profiles/{id}` and `GET /api/admin/audit`.
-Both PATCH requests accept `status` (APPROVED or REJECTED) and an optional
-`reason` for approval. Login verification and moderation outcomes are recorded
+Both PATCH requests accept `status` (APPROVED or REJECTED) and a `reason`.
+Routine approvals can omit the reason. Login verification and moderation outcomes are recorded
 in PostgreSQL without storing codes or secrets.
 
 ## 3. Search and Interests
@@ -284,6 +291,11 @@ match, rounded to a whole number. If none are set, `matchScore` is null.
 Scores are calculated when you search. Filters and newest-first ordering
 continue to control which results appear on each page.
 
+Search and profile detail summaries include a `previewUrl` for the newest
+approved photo when the viewer has Plus and a photo is available. This link serves a blurred, watermarked image
+to the requesting member and expires after two minutes. The server checks
+the viewer's current plan, photo and profile approval, and block status on image requests.
+
 The member screens are `/search`, `/profiles/{id}`, and `/interests`.
 `GET /api/profiles/{id}` returns a `profile` summary, `aboutMe`, and any
 interest between the viewer and that profile. The summary includes age and
@@ -301,7 +313,8 @@ once through `PATCH /api/interests/{id}` with `{"status":"ACCEPTED"}` or
 the current member's session and display the other member's profile summary
 and interest status.
 
-A new interest emails the recipient after PostgreSQL commits the request.
+A new interest emails recipients who have an email address after PostgreSQL commits
+the request. Mobile-only recipients see new interests in the app.
 The email links to the protected Received tab, which opens after sign-in.
 The application uses the existing SMTP settings and `SMTP_FROM`. Set
 `MATRIMONY_FRONTEND_URL` to the frontend origin for email links. Local links
@@ -317,13 +330,13 @@ using a separate schema and rolls back the schema and all generated rows.
 
 | Method | Endpoint                   | Access                     |
 |--------|----------------------------|----------------------------|
-| GET    | `/api/chats`               | Approved member            |
-| GET    | `/api/chats/{id}/messages` | Accepted chat participants |
-| POST   | `/api/chats/{id}/messages` | Accepted chat participants |
-| WS     | `/api/chats/{id}/socket`   | Signed-in accepted chat participants |
+| GET    | `/api/chats`               | Approved member (includes locked rooms) |
+| GET    | `/api/chats/{id}/messages` | Accepted participants with Plus |
+| POST   | `/api/chats/{id}/messages` | Accepted participants with Plus |
+| WS     | `/api/chats/{id}/socket`   | Signed-in accepted participants with Plus |
 
 The chat ID is the accepted interest ID. Both participants need active
-member accounts and approved profiles. The WebSocket uses the existing
+member accounts, approved profiles, and current Plus access. The WebSocket uses the existing
 session cookie and requires the app's origin. The backend checks the
 session and pair before opening the socket and on each message.
 
@@ -451,3 +464,148 @@ start a browser, mailbox, or object storage.
 
 See [Security checks](security/README.md) for the local ZAP report and
 GitHub Dependabot setup.
+
+## 9. Trust and privacy
+
+Members can continue to profile setup after confirming either email or mobile.
+Optional phone verification and identity verification are available under Account.
+An email or mobile code proves access to that contact channel. A live identity
+check follows a separately consented provider flow.
+
+| Method and path | Purpose |
+| --- | --- |
+| `GET /api/account/verification` | Phone and identity status for the signed-in member |
+| `POST /api/account/verification/phone/send` | Send a code to an E.164 number using `{"phone":"+…"}` |
+| `POST /api/account/verification/phone/check` | Verify the latest six-digit `{"code":"…"}` |
+| `POST /api/account/verification/identity/start` | Record explicit `{"consentAccepted":true}` and open a hosted check |
+| `POST /api/account/verification/identity/refresh` | Read and apply the provider's decision |
+| `GET /api/account/me/export` | Download the signed-in account's ZIP archive |
+
+See [Trust phase setup](security/trust-phase.md) for demo and provider
+configuration, and [Incident response](security/incident-response.md) for
+operational steps.
+
+## Better matching
+
+The Matching page requires an approved member profile. It uses the same two-way block and visibility rules as Search.
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| GET | `/api/matching` | Read your settings, shortlist, saved searches, and shared visits to your profile |
+| PUT | `/api/matching/settings` | Save `birthStar` (1–27) and `birthPada` (1–4) together or clear both, and set `shareVisits` |
+| PUT / DELETE | `/api/matching/shortlist/{profileId}` | Add or remove a profile in your own shortlist |
+| POST | `/api/matching/searches` | Save `{ name, filters }` for reuse, with current search pagination removed |
+| DELETE | `/api/matching/searches/{id}` | Remove a search owned by the signed-in member |
+
+Mutations use the session and CSRF protection. Saving an existing search name updates your own filters. A shared visit is recorded when an opted-in member opens an accessible profile detail. Each pair appears once per direction, with the latest visit time. Turning sharing off erases the visits that member shared. Downloading your data includes your settings, saved lists and shared visits. Account erasure cascades through all four matching tables.
+
+`GET /api/profiles/{profileId}` includes shortlist membership, directional preference scores and their average when both members have set preferences. The six criteria are gender, age, height, city, education and marital status. A directional score is matched criteria divided by configured criteria. The mutual score gives both directions equal weight and rounds after averaging. The detail includes criteria and outcomes without publishing the other person's saved preference values.
+
+The porutham panel compares a bride and groom using the nakshatra and pada each supplied. Both members get the same ten checks. The calculation uses the Tamil almanac's directional Vasya table and the count-based convention described here. Each check is Agrees, Moderate, or Review. The agreement count is separate from the preference match, and no pass threshold is applied. Birth chart generation and full horoscope readings are outside this feature.
+
+- [AstroLogics South Indian matching reference](https://developers.astrologics.in/docs/south-indian-matching)
+- [Kannan Panchangam matching tables](https://kannanpanchangam.com/wp-content/uploads/2024/05/குரோதி-வருட-கண்ணன்-பஞ்சாங்கம்-ஆங்கிலம்.pdf#page=111)
+
+## Safer contact
+
+Search and member profile responses include `verificationBadge`. Live phone and
+identity checks display distinct badge labels. Demo badges appear in demo mode
+and are labeled as demo checks. An approved photo can display a separate
+**Photo reviewed** label. New photo approvals require
+`photoChecksConfirmed: true` on the admin photo PATCH request. The moderator
+confirms that the photo shows one clear face and contains no visible contact
+details or identity documents. The upload service also rejects fully transparent PNGs. Existing
+content type, size, metadata removal, and private storage checks still apply.
+
+After accepting an interest, each member can agree to exchange a verified
+phone number or email address. Consent is separate for each channel. A
+viewer with active Plus can reveal the other member's contact only when
+both have agreed to exchange that channel.
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| GET | `/api/profiles/{profileId}/contact-sharing` | Read phone and email readiness and agreement states |
+| PUT / DELETE | `/api/profiles/{profileId}/contact-sharing` | Give or withdraw phone sharing consent |
+| GET | `/api/profiles/{profileId}/contact-sharing/number` | Reveal a mutually shared verified number with Plus |
+| PUT / DELETE | `/api/profiles/{profileId}/contact-sharing/email` | Give or withdraw email sharing consent |
+| GET | `/api/profiles/{profileId}/contact-sharing/email` | Reveal a mutually shared verified email with Plus |
+
+The pair must remain active, approved, and unblocked. Consent changes use
+CSRF protection. Reveal responses use `Cache-Control: no-store`. The optional
+private contact number is excluded. Consent follows the verified credential,
+so updating the credential invalidates earlier consent for that channel.
+Blocking removes agreements. Export includes the member's own agreements.
+
+## Voice and video calls
+
+Both members activate Plus and open the same accepted-interest chat. **Voice call** requests the
+microphone and **Video call** requests the microphone and camera once the
+invitation is accepted. The receiver can accept or decline. The call panel
+also offers microphone and camera controls, report, and block. A member must be
+online in that chat to receive a call.
+
+Calls use the authenticated chat WebSocket for ephemeral signaling. Client
+frames carry `type: "call"`, `callId`, and `action` (`INVITE`, `ACCEPT`,
+`DECLINE`, `END`, `OFFER`, `ANSWER`, or `ICE`). Invitations include
+`media: "VOICE"` or `"VIDEO"`. SDP and ICE candidates are relayed only
+between the two selected browser tabs after acceptance. The call ends on
+hangup, socket closure, session loss, blocking, or account erasure.
+Invitations expire after 40 seconds and connected calls can last up to one hour.
+The app sends media using WebRTC and keeps no audio or video recordings.
+Reports use the existing moderation queue.
+
+`GET /api/chats/{chatId}/call-config` serves a no-store WebRTC configuration
+to participants in an accessible accepted chat. The loopback demo uses a
+direct connection. Calls on other origins need HTTPS and a TURN relay
+configured with these backend environment variables:
+
+- `CALL_TURN_URLS` is a comma-separated list of `turn:` or `turns:` URLs.
+- `CALL_TURN_SECRET` is the coturn shared secret. Keep it in the deployment
+  environment. The backend supplies short-lived relay credentials to each
+  authorized browser and selects relay-only ICE for the media connection.
+
+Test a public deployment from devices on different networks to verify the TURN
+service and media firewall configuration. A web tunnel can carry web traffic
+and WebSocket signaling. The media relay needs its own reachable address.
+See the [WebRTC TURN guide](https://webrtc.org/getting-started/turn-server) and
+[coturn shared-secret authentication](https://github.com/coturn/coturn/wiki/turnserver).
+
+## Test plans and billing
+
+Open **Plans** as a member. Free includes Search, Matching, interests, and safety actions. One test
+purchase of **Plus** enables approved photo previews, consensual contact reveals,
+chat and calls with eligible matches, and shortlist CSV downloads for 30 days. The sample
+subtotal is ₹299, GST is ₹53.82 at an illustrative 18%, and the total is ₹352.82.
+Select Tamil Nadu for the CGST/SGST example or Karnataka for the IGST example.
+Each purchase snapshots its amounts and place of supply. Invoices and refund
+credit notes are print-ready HTML downloads labeled as samples.
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| GET | `/api/billing` | Current test plan, pricing and your order history |
+| POST | `/api/billing/orders` | Start checkout with `placeOfSupply` |
+| POST | `/api/billing/orders/{id}/test-payment` | Simulate success or failure in local demo using `success` |
+| POST | `/api/billing/orders/{id}/checkout` | Create or recover a hosted test checkout link |
+| POST | `/api/billing/orders/{id}/refresh` | Check provider payment and refund state |
+| POST | `/api/billing/orders/{id}/refund` | Request the full test refund |
+| GET | `/api/billing/orders/{id}/invoice` | Download the sample invoice after capture |
+| GET | `/api/billing/orders/{id}/credit-note` | Download the sample credit note after refund |
+| GET | `/api/billing/shortlist.csv` | Download your visible shortlist with active Plus |
+
+The local V2 demo uses simulated checkout. To use hosted checkout, set
+`PAYMENTS_MODE=razorpay-test`, `RAZORPAY_TEST_KEY_ID` and
+`RAZORPAY_TEST_KEY_SECRET` on the backend. Keys stay out of the frontend.
+Open the hosted link, complete a test payment, and select **Check payment**
+in Plans. The server confirms the reference, linked captured payment, amount
+and currency using the provider API. **Check refund status** reconciles
+pending refunds. Refund requests carry a stable idempotency key and Plus
+access ends when the provider reports a processed full refund. Unset
+`PAYMENTS_MODE` defaults to demo with the verification demo flag, or disabled
+otherwise. `PAYMENTS_MODE=disabled` switches off checkout.
+
+This phase is test-only. Standard links in Test Mode can be tested using
+Razorpay test methods. Google Pay/UPI needs live gateway onboarding. Live
+tax collection and legal invoices need the merchant's validated GST setup.
+See [Razorpay Standard Payment Links](https://razorpay.com/docs/api/payments/payment-links/create-standard),
+[Razorpay refund idempotency](https://razorpay.com/docs/api/refunds/normal-refunds-idempotent),
+and [CBIC invoice and credit note rules](https://cbic-gst.gov.in/gst-invoice-rules.html).

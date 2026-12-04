@@ -60,6 +60,19 @@ class MatchScoreServiceTest {
     }
 
     @Test
+    void explainsDirectionsAndAveragesTheUnroundedFractions() {
+        var first = new PartnerPreferences(null, 25, 35, null, null, "Madurai", "Bachelor's", null);
+        var second = new PartnerPreferences(null, null, null, null, null, "Chennai", null, null);
+        var result = scores.compare(first, CANDIDATE, second, CANDIDATE);
+        assertEquals(83, result.mutualPercent());
+        assertEquals(67, result.yours().percent());
+        assertEquals(100, result.theirs().percent());
+        assertEquals(new MatchScoreService.Criterion("City", false), result.yours().criteria().get(1));
+        assertEquals(result.mutualPercent(), scores.compare(second, CANDIDATE, first, CANDIDATE).mutualPercent());
+        assertNull(scores.compare(first, CANDIDATE, null, CANDIDATE).mutualPercent());
+    }
+
+    @Test
     void returnsNoScoreWhenNoCriteriaAreConfigured() {
         assertNull(scores.score(null, CANDIDATE));
         var blank = new PartnerPreferences(null, null, null, null, null, "  ", "", null);
