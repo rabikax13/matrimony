@@ -1,0 +1,706 @@
+{
+  "GET /api/auth/csrf": {
+    "tag": "Authentication",
+    "access": "Public",
+    "summary": "Get the CSRF token",
+    "status": 200,
+    "notes": "Swagger UI gets this automatically before writes. Other clients should keep the same session cookie and send the returned header and token."
+  },
+  "POST /api/auth/signup": {
+    "tag": "Authentication",
+    "access": "Public",
+    "summary": "Start signup with email or mobile",
+    "status": 202,
+    "notes": "Choose one contact method. In local demo mode, get the code from Mailpit.",
+    "examples": {
+      "Email": {
+        "email": "swagger.demo@example.test",
+        "consentAccepted": true,
+        "marriageIntentConfirmed": true,
+        "consentVersion": "signup-v2"
+      },
+      "Mobile": {
+        "mobile": "+918765412309",
+        "consentAccepted": true,
+        "marriageIntentConfirmed": true,
+        "consentVersion": "signup-v2"
+      }
+    }
+  },
+  "POST /api/auth/resend-otp": {
+    "tag": "Authentication",
+    "access": "Public",
+    "summary": "Resend the signup code",
+    "status": 202,
+    "notes": "Wait for the resend cooldown before requesting a new code.",
+    "examples": {
+      "Email": {
+        "email": "swagger.demo@example.test"
+      },
+      "Mobile": {
+        "mobile": "+918765412309"
+      }
+    }
+  },
+  "POST /api/auth/verify-otp": {
+    "tag": "Authentication",
+    "access": "Public",
+    "summary": "Verify signup and start a session",
+    "status": 204,
+    "notes": "Replace the sample code with the latest code for the chosen email or mobile.",
+    "examples": {
+      "Email": {
+        "email": "swagger.demo@example.test",
+        "code": "123456"
+      },
+      "Mobile": {
+        "mobile": "+918765412309",
+        "code": "123456"
+      }
+    }
+  },
+  "POST /api/auth/login": {
+    "tag": "Authentication",
+    "access": "Public",
+    "summary": "Request a login code",
+    "status": 202,
+    "notes": "Use the same contact method the account signed up with. See Mailpit for local demo codes.",
+    "examples": {
+      "Email": {
+        "email": "swagger.demo@example.test"
+      },
+      "Mobile": {
+        "mobile": "+918765412309"
+      }
+    }
+  },
+  "POST /api/auth/login/verify-otp": {
+    "tag": "Authentication",
+    "access": "Public",
+    "summary": "Verify the login code",
+    "status": 204,
+    "notes": "An admin receives HTTP 202 with next: ADMIN_TOTP and must complete the authenticator step.",
+    "examples": {
+      "Email": {
+        "email": "swagger.demo@example.test",
+        "code": "123456"
+      },
+      "Mobile": {
+        "mobile": "+918765412309",
+        "code": "123456"
+      }
+    }
+  },
+  "POST /api/auth/admin/verify-totp": {
+    "tag": "Authentication",
+    "access": "Public",
+    "summary": "Complete admin authenticator verification",
+    "status": 204,
+    "notes": "Submit the current code from the enrolled authenticator after the email OTP step.",
+    "examples": {
+      "Authenticator": {
+        "code": "123456"
+      }
+    }
+  },
+  "GET /api/auth/session": {
+    "tag": "Authentication",
+    "access": "Signed-in account",
+    "summary": "Check your current session and role",
+    "status": 200,
+    "notes": "Run this after verifying signup or login."
+  },
+  "POST /api/auth/logout": {
+    "tag": "Authentication",
+    "access": "Signed-in account",
+    "summary": "Sign out and end the session",
+    "status": 204,
+    "notes": "The session cookie is invalidated."
+  },
+  "GET /api/profiles/me": {
+    "tag": "Profiles and preferences",
+    "access": "Member",
+    "summary": "Get your own profile",
+    "status": 200,
+    "notes": "A new account gets 404 until its profile is created."
+  },
+  "POST /api/profiles/me": {
+    "tag": "Profiles and preferences",
+    "access": "Member",
+    "summary": "Create a profile draft",
+    "status": 201,
+    "notes": "The same account can have one profile.",
+    "examples": {
+      "Demo profile": {
+        "fullName": "Sahana Demo",
+        "gender": "FEMALE",
+        "dateOfBirth": "1997-04-18",
+        "maritalStatus": "Never married",
+        "heightCm": 165,
+        "city": "Chennai",
+        "education": "M.Sc",
+        "occupation": "Designer",
+        "annualIncome": 650000,
+        "aboutMe": "I enjoy sketching and cycling on weekends."
+      }
+    }
+  },
+  "PUT /api/profiles/me": {
+    "tag": "Profiles and preferences",
+    "access": "Member",
+    "summary": "Replace your profile details",
+    "status": 200,
+    "notes": "Editing a live profile requires the member to resubmit it.",
+    "examples": {
+      "Demo profile": {
+        "fullName": "Sahana Demo",
+        "gender": "FEMALE",
+        "dateOfBirth": "1997-04-18",
+        "maritalStatus": "Never married",
+        "heightCm": 165,
+        "city": "Chennai",
+        "education": "M.Sc",
+        "occupation": "Designer",
+        "annualIncome": 650000,
+        "aboutMe": "I enjoy sketching and cycling on weekends."
+      }
+    }
+  },
+  "POST /api/profiles/me/submit": {
+    "tag": "Profiles and preferences",
+    "access": "Member",
+    "summary": "Submit your profile for review",
+    "status": 204,
+    "notes": "Create the profile and upload a photo first."
+  },
+  "POST /api/profiles/me/confirm-review": {
+    "tag": "Profiles and preferences",
+    "access": "Member",
+    "summary": "Confirm the submitted profile",
+    "status": 204,
+    "notes": "Confirm after submission, then save partner preferences."
+  },
+  "GET /api/preferences/me": {
+    "tag": "Profiles and preferences",
+    "access": "Member",
+    "summary": "Get your partner preferences",
+    "status": 200,
+    "notes": ""
+  },
+  "PUT /api/preferences/me": {
+    "tag": "Profiles and preferences",
+    "access": "Member",
+    "summary": "Save partner preferences",
+    "status": 200,
+    "notes": "This runs the automatic profile approval checks for eligible submissions.",
+    "examples": {
+      "Demo preferences": {
+        "preferredGender": "MALE",
+        "minAge": 25,
+        "maxAge": 35,
+        "minHeightCm": 155,
+        "maxHeightCm": 190,
+        "preferredCity": "Chennai",
+        "preferredEducation": "M.Sc",
+        "preferredMaritalStatus": "Never married"
+      }
+    }
+  },
+  "GET /api/search": {
+    "tag": "Profiles and preferences",
+    "access": "Member",
+    "summary": "Search approved profiles",
+    "status": 200,
+    "notes": "All filters are optional. Use nextCursor with the same filters to get the next page. Your own profile is excluded."
+  },
+  "GET /api/profiles/{profileId}": {
+    "tag": "Profiles and preferences",
+    "access": "Member",
+    "summary": "Open another member’s profile",
+    "status": 200,
+    "notes": "Copy a profile id from Search. Blocked profiles are hidden."
+  },
+  "GET /api/account/verification": {
+    "tag": "Account and verification",
+    "access": "Member",
+    "summary": "Check your verification status",
+    "status": 200,
+    "notes": ""
+  },
+  "POST /api/account/verification/phone/send": {
+    "tag": "Account and verification",
+    "access": "Member",
+    "summary": "Send an optional phone verification code",
+    "status": 202,
+    "notes": "In demo mode, look for the phone verification message in Mailpit.",
+    "examples": {
+      "Indian mobile": {
+        "phone": "+918765412309"
+      }
+    }
+  },
+  "POST /api/account/verification/phone/check": {
+    "tag": "Account and verification",
+    "access": "Member",
+    "summary": "Verify your optional phone code",
+    "status": 204,
+    "notes": "Replace the example with your latest code.",
+    "examples": {
+      "Phone code": {
+        "code": "123456"
+      }
+    }
+  },
+  "POST /api/account/verification/identity/start": {
+    "tag": "Account and verification",
+    "access": "Member",
+    "summary": "Start the optional identity check",
+    "status": 200,
+    "notes": "Demo mode simulates the provider response. Live mode starts a separately consented provider check.",
+    "examples": {
+      "Consent": {
+        "consentAccepted": true
+      }
+    }
+  },
+  "POST /api/account/verification/identity/refresh": {
+    "tag": "Account and verification",
+    "access": "Member",
+    "summary": "Refresh the identity check result",
+    "status": 200,
+    "notes": "Start a check before calling this endpoint."
+  },
+  "GET /api/account/me/contact-number": {
+    "tag": "Account and verification",
+    "access": "Member",
+    "summary": "Check whether a private number is saved",
+    "status": 200,
+    "notes": ""
+  },
+  "PUT /api/account/me/contact-number": {
+    "tag": "Account and verification",
+    "access": "Member",
+    "summary": "Save a private contact number",
+    "status": 204,
+    "notes": "This is stored privately and is separate from the verified number used for contact sharing.",
+    "examples": {
+      "Private number": {
+        "contactNumber": "+918765412309"
+      }
+    }
+  },
+  "GET /api/account/me/export": {
+    "tag": "Account and verification",
+    "access": "Signed-in account",
+    "summary": "Download your data as a ZIP archive",
+    "status": 200,
+    "notes": ""
+  },
+  "DELETE /api/account/me": {
+    "tag": "Account and verification",
+    "access": "Signed-in account",
+    "summary": "Permanently delete your own account",
+    "status": 204,
+    "notes": "Use a disposable test account only. Sending the DELETE confirmation erases the signed-in account.",
+    "examples": {
+      "Confirmation": {
+        "confirmation": "DELETE"
+      }
+    }
+  },
+  "GET /api/photos": {
+    "tag": "Photos",
+    "access": "Member",
+    "summary": "List your uploaded photos",
+    "status": 200,
+    "notes": "Includes short-lived preview URLs."
+  },
+  "POST /api/photos": {
+    "tag": "Photos",
+    "access": "Member",
+    "summary": "Upload a profile photo",
+    "status": 201,
+    "notes": "Choose a JPEG or PNG up to 5 MiB. Create your profile first."
+  },
+  "GET /api/photo-content/{id}": {
+    "tag": "Photos",
+    "access": "Signed-in account",
+    "summary": "Load a signed photo preview",
+    "status": 200,
+    "notes": "Copy the id, variant, expires, and signature from a fresh previewUrl belonging to this session. The values are signed and expire."
+  },
+  "GET /api/matching": {
+    "tag": "Matching",
+    "access": "Member",
+    "summary": "Get matching settings and saved items",
+    "status": 200,
+    "notes": "Requires an approved profile."
+  },
+  "PUT /api/matching/settings": {
+    "tag": "Matching",
+    "access": "Member",
+    "summary": "Save horoscope and profile-visit settings",
+    "status": 204,
+    "notes": "Set both birthStar and birthPada, or clear both.",
+    "examples": {
+      "Demo settings": {
+        "birthStar": 3,
+        "birthPada": 2,
+        "shareVisits": false
+      }
+    }
+  },
+  "PUT /api/matching/shortlist/{profileId}": {
+    "tag": "Matching",
+    "access": "Member",
+    "summary": "Add a member to your shortlist",
+    "status": 204,
+    "notes": ""
+  },
+  "DELETE /api/matching/shortlist/{profileId}": {
+    "tag": "Matching",
+    "access": "Member",
+    "summary": "Remove a member from your shortlist",
+    "status": 204,
+    "notes": ""
+  },
+  "POST /api/matching/searches": {
+    "tag": "Matching",
+    "access": "Member",
+    "summary": "Save a named search",
+    "status": 204,
+    "notes": "",
+    "examples": {
+      "Named search": {
+        "name": "Chennai profiles",
+        "filters": {
+          "city": "Chennai",
+          "minAge": 25,
+          "maxAge": 35
+        }
+      }
+    }
+  },
+  "DELETE /api/matching/searches/{id}": {
+    "tag": "Matching",
+    "access": "Member",
+    "summary": "Delete a saved search",
+    "status": 204,
+    "notes": "Use your saved search id from GET /api/matching."
+  },
+  "GET /api/interests/received": {
+    "tag": "Interests",
+    "access": "Member",
+    "summary": "List received interests",
+    "status": 200,
+    "notes": "Requires an approved profile."
+  },
+  "GET /api/interests/sent": {
+    "tag": "Interests",
+    "access": "Member",
+    "summary": "List sent interests",
+    "status": 200,
+    "notes": "Requires an approved profile."
+  },
+  "POST /api/interests": {
+    "tag": "Interests",
+    "access": "Member",
+    "summary": "Send an interest to another member",
+    "status": 201,
+    "notes": "Copy the other member’s profile id from Search. Duplicate or self-interest requests are rejected.",
+    "examples": {
+      "Send interest": {
+        "profileId": "11111111-1111-4111-8111-111111111111"
+      }
+    }
+  },
+  "PATCH /api/interests/{id}": {
+    "tag": "Interests",
+    "access": "Member",
+    "summary": "Accept or decline a received interest",
+    "status": 200,
+    "notes": "Copy the id from received interests. Only the receiving account can respond.",
+    "examples": {
+      "Accept": {
+        "status": "ACCEPTED"
+      },
+      "Decline": {
+        "status": "DECLINED"
+      }
+    }
+  },
+  "GET /api/profiles/{profileId}/contact-sharing": {
+    "tag": "Contact sharing",
+    "access": "Member",
+    "summary": "Check both members’ sharing consent",
+    "status": 200,
+    "notes": "Requires an accepted interest. A reveal requires Plus and both members’ current consent for the same contact method."
+  },
+  "PUT /api/profiles/{profileId}/contact-sharing": {
+    "tag": "Contact sharing",
+    "access": "Member",
+    "summary": "Agree to share your verified phone number",
+    "status": 204,
+    "notes": "Requires an accepted interest. A reveal requires Plus and both members’ current consent for the same contact method."
+  },
+  "DELETE /api/profiles/{profileId}/contact-sharing": {
+    "tag": "Contact sharing",
+    "access": "Member",
+    "summary": "Withdraw phone sharing consent",
+    "status": 204,
+    "notes": "Requires an accepted interest. A reveal requires Plus and both members’ current consent for the same contact method."
+  },
+  "GET /api/profiles/{profileId}/contact-sharing/number": {
+    "tag": "Contact sharing",
+    "access": "Member",
+    "summary": "Reveal a mutually shared phone number",
+    "status": 200,
+    "notes": "Requires an accepted interest. A reveal requires Plus and both members’ current consent for the same contact method."
+  },
+  "GET /api/profiles/{profileId}/contact-sharing/email": {
+    "tag": "Contact sharing",
+    "access": "Member",
+    "summary": "Reveal a mutually shared email address",
+    "status": 200,
+    "notes": "Requires an accepted interest. A reveal requires Plus and both members’ current consent for the same contact method."
+  },
+  "PUT /api/profiles/{profileId}/contact-sharing/email": {
+    "tag": "Contact sharing",
+    "access": "Member",
+    "summary": "Agree to share your verified email address",
+    "status": 204,
+    "notes": "Requires an accepted interest. A reveal requires Plus and both members’ current consent for the same contact method."
+  },
+  "DELETE /api/profiles/{profileId}/contact-sharing/email": {
+    "tag": "Contact sharing",
+    "access": "Member",
+    "summary": "Withdraw email sharing consent",
+    "status": 204,
+    "notes": "Requires an accepted interest. A reveal requires Plus and both members’ current consent for the same contact method."
+  },
+  "GET /api/chats": {
+    "tag": "Chat and calls",
+    "access": "Member",
+    "summary": "List accepted chat rooms",
+    "status": 200,
+    "notes": "Find the chat id in this response."
+  },
+  "GET /api/chats/{chatId}/messages": {
+    "tag": "Chat and calls",
+    "access": "Member",
+    "summary": "Read chat history",
+    "status": 200,
+    "notes": "Both members need active Plus. Use the optional before cursor to get earlier messages."
+  },
+  "POST /api/chats/{chatId}/messages": {
+    "tag": "Chat and calls",
+    "access": "Member",
+    "summary": "Send a chat message",
+    "status": 201,
+    "notes": "Both members need active Plus. Generate a new message id for each new message.",
+    "examples": {
+      "Message": {
+        "id": "11111111-1111-4111-8111-111111111111",
+        "text": "Hello! I liked your profile."
+      }
+    }
+  },
+  "GET /api/chats/{chatId}/call-config": {
+    "tag": "Chat and calls",
+    "access": "Member",
+    "summary": "Get WebRTC call configuration",
+    "status": 200,
+    "notes": "Both members need active Plus and an accepted interest."
+  },
+  "GET /api/chats/{chatId}/socket": {
+    "tag": "Chat and calls",
+    "access": "Member",
+    "summary": "Open the chat WebSocket",
+    "status": 101,
+    "notes": "WebSocket upgrade. Test from the app’s chat page or a WebSocket client with the signed-in session and same Origin. Text frame example: {\"id\":\"11111111-1111-4111-8111-111111111111\",\"text\":\"Hello!\"}. Call signaling uses type: call and an action such as INVITE, ACCEPT, or END."
+  },
+  "POST /api/blocks": {
+    "tag": "Safety",
+    "access": "Member",
+    "summary": "Block another member",
+    "status": 204,
+    "notes": "Use a demo profile when testing. Blocking hides both profiles from each other.",
+    "examples": {
+      "Block": {
+        "profileId": "11111111-1111-4111-8111-111111111111"
+      }
+    }
+  },
+  "POST /api/reports": {
+    "tag": "Safety",
+    "access": "Member",
+    "summary": "Report a member for admin review",
+    "status": 201,
+    "notes": "Use a demo profile when testing.",
+    "examples": {
+      "Report": {
+        "profileId": "11111111-1111-4111-8111-111111111111",
+        "reason": "OTHER",
+        "description": "Test report for a fictional demo profile."
+      }
+    }
+  },
+  "GET /api/billing": {
+    "tag": "Billing",
+    "access": "Member",
+    "summary": "Get your plan and orders",
+    "status": 200,
+    "notes": ""
+  },
+  "POST /api/billing/orders": {
+    "tag": "Billing",
+    "access": "Member",
+    "summary": "Create a test Plus order",
+    "status": 200,
+    "notes": "Use the order id from the response for later billing requests.",
+    "examples": {
+      "Sample GST order": {
+        "placeOfSupply": "TAMIL_NADU"
+      }
+    }
+  },
+  "POST /api/billing/orders/{id}/checkout": {
+    "tag": "Billing",
+    "access": "Member",
+    "summary": "Start or recover hosted test checkout",
+    "status": 200,
+    "notes": "Requires a configured Razorpay test setup. Use test-payment for local demo mode."
+  },
+  "POST /api/billing/orders/{id}/test-payment": {
+    "tag": "Billing",
+    "access": "Member",
+    "summary": "Simulate a demo payment",
+    "status": 200,
+    "notes": "Use an order created in demo mode. No real payment is made.",
+    "examples": {
+      "Simulate success": {
+        "success": true
+      },
+      "Simulate failure": {
+        "success": false
+      }
+    }
+  },
+  "POST /api/billing/orders/{id}/refresh": {
+    "tag": "Billing",
+    "access": "Member",
+    "summary": "Refresh test payment or refund status",
+    "status": 200,
+    "notes": ""
+  },
+  "POST /api/billing/orders/{id}/refund": {
+    "tag": "Billing",
+    "access": "Member",
+    "summary": "Request a test refund",
+    "status": 200,
+    "notes": "Use a paid test order. The successful refund revokes Plus access."
+  },
+  "GET /api/billing/orders/{id}/invoice": {
+    "tag": "Billing",
+    "access": "Member",
+    "summary": "Download the sample invoice",
+    "status": 200,
+    "notes": ""
+  },
+  "GET /api/billing/orders/{id}/credit-note": {
+    "tag": "Billing",
+    "access": "Member",
+    "summary": "Download the sample credit note",
+    "status": 200,
+    "notes": ""
+  },
+  "GET /api/billing/shortlist.csv": {
+    "tag": "Billing",
+    "access": "Member",
+    "summary": "Export your shortlist as CSV",
+    "status": 200,
+    "notes": "Requires active Plus and an approved profile."
+  },
+  "GET /api/admin/session": {
+    "tag": "Admin",
+    "access": "Admin",
+    "summary": "Confirm admin access",
+    "status": 200,
+    "notes": "Complete both the email OTP and authenticator steps."
+  },
+  "GET /api/admin/photos/pending": {
+    "tag": "Admin",
+    "access": "Admin",
+    "summary": "List photos awaiting review",
+    "status": 200,
+    "notes": ""
+  },
+  "PATCH /api/admin/photos/{id}": {
+    "tag": "Admin",
+    "access": "Admin",
+    "summary": "Approve or reject a photo",
+    "status": 204,
+    "notes": "Use an id from the photo queue. Confirm the visual checks for approval. Provide a reason to reject or override a duplicate flag.",
+    "examples": {
+      "Approve": {
+        "status": "APPROVED",
+        "photoChecksConfirmed": true
+      },
+      "Reject": {
+        "status": "REJECTED",
+        "reason": "Choose a clear profile photo."
+      }
+    }
+  },
+  "GET /api/admin/profiles/pending": {
+    "tag": "Admin",
+    "access": "Admin",
+    "summary": "List profiles awaiting manual review",
+    "status": 200,
+    "notes": ""
+  },
+  "PATCH /api/admin/profiles/{id}": {
+    "tag": "Admin",
+    "access": "Admin",
+    "summary": "Approve or reject a profile",
+    "status": 204,
+    "notes": "Use an id from the profile queue. Provide a reason to reject or override a duplicate flag.",
+    "examples": {
+      "Approve": {
+        "status": "APPROVED"
+      },
+      "Reject": {
+        "status": "REJECTED",
+        "reason": "Please correct your profile details."
+      }
+    }
+  },
+  "GET /api/admin/audit": {
+    "tag": "Admin",
+    "access": "Admin",
+    "summary": "List recent admin audit events",
+    "status": 200,
+    "notes": ""
+  },
+  "GET /api/admin/reports": {
+    "tag": "Admin",
+    "access": "Admin",
+    "summary": "List member reports",
+    "status": 200,
+    "notes": "Use status OPEN or REVIEWED."
+  },
+  "GET /api/admin/reports/{id}": {
+    "tag": "Admin",
+    "access": "Admin",
+    "summary": "Open a report",
+    "status": 200,
+    "notes": ""
+  },
+  "PATCH /api/admin/reports/{id}": {
+    "tag": "Admin",
+    "access": "Admin",
+    "summary": "Mark a report as reviewed",
+    "status": 200,
+    "notes": "This endpoint has no JSON request body."
+  }
+}

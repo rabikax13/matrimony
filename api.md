@@ -1,35 +1,74 @@
 # Matrimony Application – API Endpoint List
 
+## Interactive Swagger docs
+
+Open [Swagger UI](http://127.0.0.1:8080/api/docs) after starting Spring Boot with
+`MATRIMONY_API_DOCS_ENABLED=true`. The JSON schema is at `/api/openapi`.
+Follow the [local setup guide](README.md) to start PostgreSQL and the backend.
+The docs default to off and are intended for local testing.
+
+1. Open **Authentication → Request a login code**, choose **Try it out**, and
+   replace the sample email with a verified demo account such as
+   `demo.ananya.v2@example.test`. New accounts can use **Start signup** instead.
+2. Copy the newest code from [local Mailpit](http://127.0.0.1:8025/).
+   Execute the matching verification endpoint with your real code. For an admin
+   account, complete the authenticator step too.
+3. Execute **Check your current session and role**. Keep using the same browser so
+   it sends your sign-in cookie. Swagger fetches the CSRF token before writes.
+4. Open an endpoint and edit its example. Replace UUID placeholders with real IDs
+   from the relevant list or search response. Choose a file for photo uploads.
+   Try the WebSocket from the app's chat page.
+
+Use a disposable account for deletion and other mutations. The displayed JSON
+values are examples for testing. The server still validates input and checks
+membership, plan, ownership, and admin access as appropriate.
+
 ## 1. Authentication
 
-Members sign in with email or Indian mobile OTP and a server-side Spring Security session. The React app sends
-same-origin API requests and keeps the session cookie in the browser. In
-local development Vite forwards `/api` to Spring Boot. In deployment, serve
-the frontend and API through the same HTTPS origin and use `index.html` as
-the fallback for React routes. Preserve the public scheme and host through
-the trusted reverse proxy, including for chat WebSocket upgrades. The
-account screen checks the session before it shows account data.
+Members sign in with email or Indian mobile OTP. On success, the backend
+sets the signed access JWT in the `MATRIMONY_ACCESS` cookie. The cookie
+stays in the browser or API client's cookie jar. Requests use JWT validation
+and the account's current role and status. Sign-out revokes the active
+token in PostgreSQL. The access token expires after 30 minutes by default.
+Set `AUTH_ACCESS_MINUTES` to a value from 1 to 60 to change this.
+Sign in again when the token expires.
+
+Before a successful login, the OTP request, resend, OTP verification, CSRF,
+and admin authenticator endpoints remain reachable. The authenticator endpoint
+checks the short-lived first-factor challenge before issuing an admin JWT.
+Sign-out also accepts an expired credential so it can clear the cookies.
+Swagger reads are available when local documentation is enabled. Member
+operations require a valid JWT and admin operations require `ADMIN`.
+
+Vite forwards same-origin `/api` requests to Spring Boot in local development.
+In deployment, serve the frontend and API from one HTTPS origin and use
+`index.html` as the fallback for React routes. Preserve the public scheme
+and host through the trusted reverse proxy, including WebSocket upgrades.
+The account screen checks the sign-in state before showing account data.
 
 ### Browser security
 
-- Every browser write uses the session's CSRF token, including signup and
-  signup resend. Fetch `GET /api/auth/csrf` and send the returned `headerName`
-  and `token` with the same cookie. A missing or invalid token returns HTTP
-  403 with `CSRF_FAILED`. Fetch again after login or logout because the
-  session token changes. The React app and the OTP CLI do this automatically.
+- Every browser write uses CSRF protection, including signup and signup
+  resend. Fetch `GET /api/auth/csrf`. Keep the `MATRIMONY_CSRF` cookie and send
+  the returned `token` in the returned `headerName` (currently
+  `X-CSRF-TOKEN`). A missing or invalid token returns HTTP 403 with
+  `CSRF_FAILED`. Fetch a fresh token after login or logout. The React app and
+  the OTP CLI do this automatically.
 - Browsers use one origin for the UI, API, and chat. Spring rejects
   cross-origin requests and preflights. Vite has cross-origin sharing
   disabled. API clients such as Postman can send requests without an Origin
-  header while still keeping the session cookie and CSRF token.
+  header while keeping the access and CSRF cookies and the CSRF header.
 - Spring Boot, Vite, and Vite preview set framing, content-type, referrer,
   resource-sharing, and device-permission headers. The frontend CSP allows
   local assets and blob photo previews. Vite development allows inline
   scripts and styles for fast refresh. Vite preview uses a stricter CSP.
   Configure your production static host to send the preview response headers
   and allow the deployment's same-origin `wss://` endpoint in `connect-src`.
-- Spring sends HSTS on HTTPS responses. In deployment, enable
-  `SESSION_COOKIE_SECURE=true` and send HSTS from the HTTPS edge for the
-  frontend too. The session cookie is HttpOnly and uses SameSite=Lax.
+- Sign-in and CSRF cookies use HttpOnly, SameSite=Lax, and path `/`. For an
+  HTTPS deployment, set `AUTH_COOKIE_SECURE=true` to enable Secure cookies
+  with the `__Host-` prefix. Supply `AUTH_JWT_KEY` as a Base64-encoded random
+  signing key of at least 32 bytes. Spring sends HSTS on HTTPS responses.
+  Send HSTS from the HTTPS edge for the frontend too.
 
 Signup requires exactly one of `email` or `mobile`, plus `consentAccepted: true`,
 `marriageIntentConfirmed: true`, and `consentVersion: "signup-v2"`.
@@ -63,11 +102,10 @@ SMS provider can reuse its current code until it expires. Signup can resume for 
 Login uses the email address or mobile number enrolled on the account.
 Five wrong attempts invalidate a code.
 
-In the V2 Docker demo, email signup and sign-in codes reach Mailpit on port 8027.
-Mobile demo codes appear in the same inbox under `mobile-auth@example.test`.
-For a standalone development setup, use the IPv4 Mailpit inbox at `http://127.0.0.1:8025` when
-SMTP points to `127.0.0.1:1025`. Use the newest email for the displayed
-address and the current action (signup verification or login).
+Local email and demo mobile codes reach [Mailpit](http://127.0.0.1:8025/)
+when SMTP points to `127.0.0.1:1025`. Mobile demo codes are addressed to
+`mobile-auth@example.test`. Use the newest email for the displayed address
+and current action.
 The IP limits are held in memory per backend process. When deploying behind a
 proxy, enforce client-IP limits at the trusted edge or configure the backend to
 receive the verified client address. Do not trust client-supplied forwarding
@@ -86,20 +124,21 @@ headers.
 
 ### First signup
 
-Verifying the signup code activates the member account and opens an
-authenticated session. Mobile sign-in accepts an Indian mobile number in
-`+91` format or as ten local digits. The browser then opens the profile setup page.
-API clients should keep the replacement session cookie from the successful
-HTTP 204 response and fetch a fresh CSRF token for later writes.
+Verifying the signup code activates the member account and issues the
+access cookie. Mobile sign-in accepts an Indian mobile number in `+91` format
+or as ten local digits. The browser then opens profile setup. API clients
+should keep the cookie from the successful HTTP 204 response and fetch a
+fresh CSRF token for later writes.
 
 ### Administrator sign-in
 
 The administrator's verified email OTP returns HTTP 202 with
-`{"next":"ADMIN_TOTP"}`. This is a five-minute challenge, not an authenticated
-session. Fetch a new CSRF token with the same cookie and post
-`{"code":"123456"}` to `/api/auth/admin/verify-totp`. A successful response
-opens an admin session. Five rejected attempts close the challenge, and
-PostgreSQL prevents reuse of an accepted authenticator time step.
+`{"next":"ADMIN_TOTP"}` and sets the five-minute `MATRIMONY_ADMIN_PENDING`
+challenge cookie. Keep the challenge cookie, fetch a fresh CSRF token, and
+post `{"code":"123456"}` to `/api/auth/admin/verify-totp`. A successful HTTP
+204 response issues the admin access cookie. Five rejected attempts close the
+challenge, and PostgreSQL prevents reuse of an accepted authenticator time
+step.
 
 To provision an administrator, first complete signup and copy the active
 account UUID. Generate a unique secret on your own terminal:
@@ -119,7 +158,7 @@ Restart the backend, then sign in again and open `/admin/review`.
 ### Terminal OTP testing
 
 With Spring Boot and IPv4 Mailpit running, the local Python CLI can request a
-code, read the matching mail, and verify it with the same session cookie.
+code, read the matching mail, and verify it using the same cookie jar.
 Use fake addresses. A code is valid for 10 minutes. The 60-second delay only
 controls when another code can be sent.
 
@@ -147,10 +186,9 @@ Keep the file private and outside the project.
 | GET    | `/api/account/me/contact-number` | Signed-in member |
 | PUT    | `/api/account/me/contact-number` | Signed-in member |
 | POST   | `/api/photos`         | Profile owner |
-| DELETE | `/api/photos/{id}`    | Photo owner   |
 
 Profile creation returns 201. Updates replace the submitted profile details and
-return 200. Both writes require the session cookie and a CSRF token. The
+return 200. Both writes require the access cookie and a CSRF token. The
 backend uses the session account ID for ownership. GET and PUT return 404 if
 the caller has no profile, and a second POST returns 409.
 
@@ -185,7 +223,7 @@ number.
 ### Private photo uploads
 
 `POST /api/photos` takes multipart form data with a `file` part. Use a
-signed-in member's session cookie and a CSRF token. The member needs a
+signed-in member's access cookie and a CSRF token. The member needs a
 profile. The backend checks the actual file contents, accepts JPEG or PNG
 only, and limits uploads to 5 MiB and 12 megapixels. It rebuilds the image
 from decoded pixels, stripping EXIF/GPS and other original metadata.
@@ -336,9 +374,10 @@ using a separate schema and rolls back the schema and all generated rows.
 | WS     | `/api/chats/{id}/socket`   | Signed-in accepted participants with Plus |
 
 The chat ID is the accepted interest ID. Both participants need active
-member accounts, approved profiles, and current Plus access. The WebSocket uses the existing
-session cookie and requires the app's origin. The backend checks the
-session and pair before opening the socket and on each message.
+member accounts, approved profiles, and current Plus access. The WebSocket
+sends the access cookie and requires the app's origin. The backend checks
+the token and the pair's access before opening the socket and when processing
+chat traffic.
 
 The **Chats** page lists available conversations. **Open chat** also
 appears on accepted interests. The message list returns up to 50 items

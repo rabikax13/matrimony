@@ -87,7 +87,8 @@ def start_services(directory, processes, browser):
         "MATRIMONY_ACCESS_LOG_DIR": str(directory / "access"),
         "SMTP_HOST": HOST,
         "SMTP_PORT": str(smtp_port),
-        "SESSION_COOKIE_SECURE": "false",
+        "AUTH_COOKIE_SECURE": "false",
+        "AUTH_JWT_KEY": base64.b64encode(secrets.token_bytes(32)).decode(),
         "SEARCH_RATE_LIMIT_PER_MINUTE": "30",
         "PROFILE_VIEW_RATE_LIMIT_PER_MINUTE": "60",
     }

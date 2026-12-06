@@ -1,5 +1,10 @@
 package com.rabi.matrimony;
 
+import com.rabi.matrimony.controller.LoginController;
+import com.rabi.matrimony.integration.PhotoObjectStorage;
+import com.rabi.matrimony.security.EmailCryptoService;
+import com.rabi.matrimony.service.PhotoDelivery;
+
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -8,12 +13,11 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.simple.JdbcClient;
-import org.springframework.mock.web.MockHttpSession;
+import com.rabi.matrimony.constants.AccountRole;
+import com.rabi.matrimony.security.AccountSessionService;
+import com.rabi.matrimony.security.JwtTokenService;
+import jakarta.servlet.http.Cookie;
 import org.springframework.mock.web.MockMultipartFile;
-import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
-import org.springframework.security.core.authority.SimpleGrantedAuthority;
-import org.springframework.security.core.context.SecurityContextImpl;
-import org.springframework.security.web.context.HttpSessionSecurityContextRepository;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
@@ -52,7 +56,7 @@ class PrivateApiAccessIntegrationTest {
     private static final Set<String> PUBLIC = Set.of(
             "GET /api/auth/csrf", "POST /api/auth/signup", "POST /api/auth/resend-otp",
             "POST /api/auth/verify-otp", "POST /api/auth/login", "POST /api/auth/login/verify-otp",
-            "POST /api/auth/admin/verify-totp");
+            "POST /api/auth/admin/verify-totp", "POST /api/auth/logout");
 
     private static final List<String> MEMBERS = """
             GET /api/profiles/me
@@ -129,6 +133,7 @@ class PrivateApiAccessIntegrationTest {
 
     @Autowired WebApplicationContext context;
     @Autowired JdbcClient jdbc;
+    @Autowired JwtTokenService tokens;
     @Autowired JsonMapper json;
     @Autowired EmailCryptoService crypto;
     @Autowired @Qualifier("requestMappingHandlerMapping") RequestMappingHandlerMapping mappings;
@@ -378,7 +383,7 @@ class PrivateApiAccessIntegrationTest {
         String purchase = "{\"placeOfSupply\":\"TAMIL_NADU\"}";
         String success = "{\"success\":true}";
         perform(get(base + "/shortlist.csv"), member, null).andExpect(status().isForbidden());
-        mvc.perform(post(base + "/orders").session(member.session()).contentType(MediaType.APPLICATION_JSON).content(purchase))
+        mvc.perform(post(base + "/orders").cookie(member.session()).contentType(MediaType.APPLICATION_JSON).content(purchase))
                 .andExpect(status().isForbidden());
         String id = body(perform(post(base + "/orders"), member, purchase)
                 .andExpect(status().isOk()).andExpect(jsonPath("$.totalPaise").value(35282))).path("id").asString();
@@ -535,7 +540,7 @@ class PrivateApiAccessIntegrationTest {
         perform(put(secondSharing), first, null).andExpect(status().isConflict());
         markVerifiedPhone(second, secondPhone, "TWILIO");
 
-        mvc.perform(put(secondSharing).session(first.session())).andExpect(status().isForbidden());
+        mvc.perform(put(secondSharing).cookie(first.session())).andExpect(status().isForbidden());
         perform(get(secondSharing + "/number"), first, null).andExpect(status().isForbidden());
         perform(put(secondSharing), outsider, null).andExpect(status().isNotFound());
         perform(put(secondSharing), first, null).andExpect(status().isNoContent());
@@ -632,7 +637,7 @@ class PrivateApiAccessIntegrationTest {
         perform(get(LoginController.SESSION_PATH), first, null).andExpect(jsonPath("$.accountId").value(first.id().toString()));
         perform(get(LoginController.SESSION_PATH), second, null).andExpect(jsonPath("$.accountId").value(second.id().toString()));
         perform(post(LoginController.LOGOUT_PATH), second, null).andExpect(status().isNoContent());
-        assertTrue(second.session().isInvalid());
+        perform(get(LoginController.SESSION_PATH), second, null).andExpect(status().isUnauthorized());
         perform(get(LoginController.SESSION_PATH), first, null).andExpect(status().isOk());
 
         var secondAgain = new Actor(second.id(), session(second.id(), "MEMBER"));
@@ -646,7 +651,7 @@ class PrivateApiAccessIntegrationTest {
 
     private ResultActions perform(AbstractMockHttpServletRequestBuilder<?> request, Actor member, String payload) throws Exception {
         if (payload != null) request.contentType(MediaType.APPLICATION_JSON).content(payload);
-        return mvc.perform(request.session(member.session()).with(csrf().asHeader()));
+        return mvc.perform(request.cookie(member.session()).with(csrf().asHeader()));
     }
 
     private MockHttpServletRequestBuilder route(String declaration, UUID example) {
@@ -688,12 +693,8 @@ class PrivateApiAccessIntegrationTest {
         return new Actor(id, session(id, role));
     }
 
-    private MockHttpSession session(UUID id, String role) {
-        var session = new MockHttpSession(context.getServletContext());
-        var auth = UsernamePasswordAuthenticationToken.authenticated(
-                id.toString(), null, List.of(new SimpleGrantedAuthority("ROLE_" + role)));
-        session.setAttribute(HttpSessionSecurityContextRepository.SPRING_SECURITY_CONTEXT_KEY, new SecurityContextImpl(auth));
-        return session;
+    private Cookie session(UUID id, String role) {
+        return new Cookie(AccountSessionService.COOKIE_NAME, tokens.issue(id, AccountRole.valueOf(role)));
     }
 
     private UUID seedProfile(Actor owner, String name, String status) {
@@ -735,5 +736,5 @@ class PrivateApiAccessIntegrationTest {
                 .param("id", member.id()).query(String.class).single();
     }
 
-    private record Actor(UUID id, MockHttpSession session) {}
+    private record Actor(UUID id, Cookie session) {}
 }

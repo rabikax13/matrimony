@@ -2,57 +2,15 @@
 
 ## Local demo
 
-Run from the project root. This uses a separate Compose project and separate
-volumes. Keep its local `.env.v2-demo` for future restarts. If it is missing,
-create it from this template. Use `openssl rand -hex 24` for each password
-and `openssl rand -base64 32` separately for each email key.
+Follow the [local setup guide](../README.md) and set `VERIFICATION_DEMO=true` in the backend environment. Docker runs the database. Start Spring Boot, Vite, and Mailpit on the host. Start local MinIO if you plan to upload or export photos.
 
-```dotenv
-DB_PASSWORD=replace-with-generated-password
-MINIO_ROOT_PASSWORD=replace-with-another-generated-password
-EMAIL_ENCRYPTION_KEY=replace-with-generated-base64-key
-EMAIL_HMAC_KEY=replace-with-a-different-generated-base64-key
-VERIFICATION_DEMO=true
-MATRIMONY_APP_PORT=4273
-MATRIMONY_MAILPIT_PORT=8027
-MATRIMONY_FRONTEND_URL=http://127.0.0.1:4273
-```
+1. Open [signup](http://127.0.0.1:5173/signup) and choose **Continue with email** or **Continue with mobile**. Email accepts a valid email address. Mobile sets the country code to `+91` and accepts ten local digits for an Indian mobile number.
+2. Open [Mailpit](http://127.0.0.1:8025/). For email, find the signup code for the chosen address. For mobile, find **Your Matrimony demo mobile signup code** for `mobile-auth@example.test`. Verify the latest code to open profile setup. Confirm that the chosen channel also works on the sign-in screen after sign-out.
+3. Open **Account → Verification**. Optional identity verification uses separate consent. **Run demo identity check** simulates a provider decision without requesting an ID document. Only live verification grants the identity-verified badge.
+4. Open **Account → Download my data**. The ZIP includes the signed-in member's account details, consent, verification outcome, and any available private photos.
+5. On a disposable test account, select **Delete account**, type `DELETE`, and confirm. The app signs the member out and the export requires a new authenticated account.
 
-```sh
-docker compose --env-file .env.v2-demo -p matrimony-v2-demo up -d --build
-```
-
-1. Open http://127.0.0.1:4273/signup and choose **Continue with email**
-   or **Continue with mobile**. Email accepts any valid address. Mobile sets
-   the country code to `+91`; enter the ten digits of an Indian mobile number.
-   Use details you control for local tests and confirm both signup choices.
-2. Open http://127.0.0.1:8027/. For email, find the signup code for the chosen
-   address. For mobile, find **Your Matrimony demo mobile signup code** for
-   `mobile-auth@example.test`. Verify the latest code to open profile setup.
-   Confirm that the chosen channel also works on the sign-in screen after sign-out.
-3. Open **Account → Verification**. Optional identity verification uses separate
-   consent. **Run demo identity check** simulates a provider's decision without
-   requesting an ID document. It does not grant a live identity-verified badge.
-4. Open **Account → Download my data**. The ZIP includes the signed-in member's
-   account details, consent, verification outcome and, if present, private
-   stored photos.
-5. On a disposable test account only, select **Delete account**, type `DELETE`,
-   and confirm. The app signs the member out. Export requires an active session.
-
-To test uploads on this separate stack, create its private MinIO bucket once:
-
-```sh
-docker compose --env-file .env.v2-demo -p matrimony-v2-demo exec minio sh -ec '
-  export MC_HOST_local="http://$MINIO_ROOT_USER:$MINIO_ROOT_PASSWORD@127.0.0.1:9000"
-  mc ready local
-  mc mb --ignore-existing local/matrimony-private-photos
-'
-```
-
-Keep demo mode and the Mailpit inbox local. Demo mobile sign-in sends its code
-to Mailpit rather than the phone and does not prove ownership of a real number.
-Before inviting real members, configure the real provider and use a separate
-environment and database.
+Demo mobile codes arrive in Mailpit. Use a real provider and a separate environment before testing with real members; keep the demo and its inbox local.
 
 ## Live provider setup
 

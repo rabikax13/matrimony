@@ -4,5 +4,8 @@
 
 # Local security scan reports
 /reports/security/
-/.env.docker
-/.env.v2-demo
+# Local credentials and service data
+.env
+.env.*
+!.env.example
+/.local-data/
