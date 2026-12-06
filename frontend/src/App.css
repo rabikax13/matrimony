@@ -87,3 +87,24 @@ dd { margin: 0; }
 .signup-confirmations p { font-size: .9rem; }
 .checkbox-row { display: flex; align-items: flex-start; gap: .55rem; margin-top: .6rem; }
 .checkbox-row input { width: 1rem; height: 1rem; min-height: 0; margin: .23rem 0 0; flex: none; accent-color: var(--accent); }
+
+.verification-panel section,
+.account-data-actions {
+  display: grid;
+  gap: .75rem;
+}
+
+.verification-panel h2,
+.account-data-actions h2 {
+  margin: .25rem 0 0;
+}
+
+.verification-panel .consent-choice {
+  display: flex;
+  align-items: baseline;
+  gap: .65rem;
+}
+
+.verification-panel .consent-choice input {
+  width: auto;
+}

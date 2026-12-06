@@ -47,7 +47,7 @@ export default function DeleteAccount() {
       <form onSubmit={erase} aria-busy={busy}>
         <h2 id="erase-title">Permanently delete your account?</h2>
         <p id="erase-description">You’ll be signed out and your profile and conversations will disappear.
-          Photo cleanup can take longer. This action can’t be undone.</p>
+          Photo and hosted verification cleanup can take longer. This action can’t be undone.</p>
         <label htmlFor="erase-confirmation">Type DELETE to confirm</label>
         <input id="erase-confirmation" type="text" value={confirmation} readOnly={busy} required
           autoComplete="off" autoCapitalize="off" spellCheck={false}

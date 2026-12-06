@@ -1,0 +1,134 @@
+.matching-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: start;
+  gap: 1rem;
+}
+
+.matching-panel {
+  padding: 1.25rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.matching-panel h2,
+.matching-save-search h2 {
+  margin-top: 0;
+}
+
+.matching-search-tools,
+.matching-save-search,
+.matching-settings {
+  display: grid;
+  gap: 0.75rem;
+}
+
+.matching-save-search {
+  padding: 1.25rem;
+}
+
+.matching-inputs {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.75rem;
+}
+
+.matching-settings p,
+.matching-list p,
+.matching-checks p {
+  margin: 0;
+}
+
+.matching-settings .matching-toggle {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.matching-inputs label {
+  display: block;
+  margin-bottom: 0.3rem;
+}
+
+.matching-inputs select {
+  min-width: 0;
+  width: 100%;
+  min-height: 2.9rem;
+  padding: 0.5rem 0.7rem;
+  border: 1px solid #a38e85;
+  border-radius: 0.45rem;
+  background: #fff;
+  color: var(--ink);
+  font: inherit;
+}
+
+.matching-toggle input {
+  width: 1rem;
+  height: 1rem;
+  min-height: 0;
+  flex: none;
+  accent-color: var(--accent);
+}
+
+.matching-list,
+.matching-checks,
+.matching-criteria {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.matching-list li,
+.matching-checks li {
+  border-top: 1px solid var(--line);
+  padding-block: 0.65rem;
+}
+
+.matching-list li,
+.matching-checks li > div,
+.matching-criteria li {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 0.25rem 0.75rem;
+}
+
+.matching-comparison {
+  margin-block: 1.25rem;
+}
+
+.matching-result strong {
+  font-size: 1.4em;
+}
+
+.matching-checks [data-grade="AGREES"] {
+  color: #245b3a;
+}
+
+.matching-checks [data-grade="REVIEW"] {
+  color: #8a3446;
+}
+
+.matching-panel summary {
+  cursor: pointer;
+  font-weight: 600;
+  margin-block: 0.75rem;
+}
+
+.matching-panel details {
+  margin-bottom: 1rem;
+}
+
+@media (max-width: 680px) {
+  .matching-grid,
+  .matching-inputs {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 560px) {
+  .matching-profile-action {
+    grid-column: 2;
+  }
+}

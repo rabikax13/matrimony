@@ -55,12 +55,13 @@
 .discovery-result p { margin: 0; font-size: .9rem; }
 .discovery-pagination { justify-content: space-between; margin-top: 1rem; }
 .discovery-pagination button:disabled { cursor: default; }
-.discovery-initials {
+.discovery-avatar {
   display: grid;
   place-items: center;
   width: 3.4rem;
   height: 3.4rem;
   border-radius: .7rem;
+  object-fit: cover;
   background: #f4e8ec;
   color: var(--accent);
   font-size: 1.1rem;
@@ -84,7 +85,7 @@
 .discovery-back { display: inline-block; margin-bottom: 1rem; }
 .discovery-profile { padding: clamp(1.05rem, 4vw, 2rem); }
 .discovery-profile-top { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: .5rem 1rem; align-items: center; padding-bottom: 1.25rem; border-bottom: 1px solid var(--line); }
-.discovery-profile-top .discovery-initials { width: 4.25rem; height: 4.25rem; font-size: 1.45rem; }
+.discovery-profile-top .discovery-avatar { width: 4.25rem; height: 4.25rem; font-size: 1.45rem; }
 .discovery-profile-top h1 { margin: 0; overflow-wrap: anywhere; }
 .discovery-profile-top p { margin: .25rem 0 0; }
 .discovery-profile-body { display: grid; grid-template-columns: minmax(0, 1fr) minmax(13rem, .48fr); gap: 1.2rem; padding-top: 1.2rem; }
@@ -110,6 +111,43 @@
 @media (max-width: 500px) {
   .discovery-result, .discovery-profile-top { grid-template-columns: auto minmax(0, 1fr); }
   .discovery-result .discovery-score, .interest-row-actions, .discovery-profile-top .discovery-score { grid-column: 2; }
-  .discovery-initials { width: 2.8rem; height: 2.8rem; }
-  .discovery-profile-top .discovery-initials { width: 3.35rem; height: 3.35rem; }
+  .discovery-avatar { width: 2.8rem; height: 2.8rem; }
+  .discovery-profile-top .discovery-avatar { width: 3.35rem; height: 3.35rem; }
+}
+
+.profile-checks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  list-style: none;
+  padding: 0;
+  margin: 0.45rem 0 0;
+}
+
+.profile-checks li {
+  padding: 0.15rem 0.55rem;
+  border-radius: 0.35rem;
+  font-size: 0.83rem;
+  font-weight: 650;
+  color: #23583d;
+  background: #e9f2eb;
+}
+
+.profile-checks li[data-demo="true"] {
+  color: var(--muted);
+  background: var(--canvas);
+  border: 1px solid var(--line);
+}
+
+.contact-sharing {
+  margin-top: 1.25rem;
+}
+
+.contact-sharing .shared-phone {
+  font-weight: 650;
+  margin-bottom: 0;
+}
+
+.shared-phone a {
+  margin-inline-start: 0.4rem;
 }

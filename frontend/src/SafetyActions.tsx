@@ -9,9 +9,10 @@ interface Props {
   profileId: string
   name: string
   returnTo: '/search' | '/chats'
+  inCall?: boolean
 }
 
-export default function SafetyActions({ profileId, name, returnTo }: Props) {
+export default function SafetyActions({ profileId, name, returnTo, inCall = false }: Props) {
   const [action, setAction] = useState<'block' | 'report' | null>(null)
   const [busy, setBusy] = useState(false)
   const [issue, setIssue] = useState('')
@@ -65,16 +66,16 @@ export default function SafetyActions({ profileId, name, returnTo }: Props) {
     }
   }
 
-  return <section className="safety-actions" aria-label="Profile safety">
+  return <section className="safety-actions" aria-label={inCall ? 'Call safety' : 'Profile safety'}>
     <div className="safety-buttons">
       <button type="button" className="secondary-button" onClick={event => {
         opener.current = event.currentTarget
         setAction('report')
-      }}>Report profile</button>
+      }}>{inCall ? 'Report during call' : 'Report profile'}</button>
       <button type="button" className="secondary-button safety-danger" onClick={event => {
         opener.current = event.currentTarget
         setAction('block')
-      }}>Block profile</button>
+      }}>{inCall ? 'Block during call' : 'Block profile'}</button>
     </div>
     {reported && <p role="status">Report sent for admin review.</p>}
     {action && <dialog className="safety-dialog" ref={dialog} aria-labelledby={titleId} aria-describedby={descriptionId}
@@ -82,7 +83,7 @@ export default function SafetyActions({ profileId, name, returnTo }: Props) {
       <form onSubmit={save}>
         <h2 id={titleId}>{action === 'block' ? 'Block ' : 'Report '}{name}?</h2>
         <p id={descriptionId}>{action === 'block'
-          ? 'You’ll disappear from each other’s search results, interests, and chats. Any open chat between you will close.'
+          ? 'You’ll disappear from each other’s search results, interests, and chats. Any open call and chat between you will close.'
           : 'Your report goes to the moderation team.'}</p>
         {action === 'report' && <fieldset disabled={busy}>
           <label>Reason

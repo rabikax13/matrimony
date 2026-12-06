@@ -1,12 +1,14 @@
 export interface Session {
   accountId: string
   role: string
+  phoneVerificationRequired: boolean
 }
 
 export interface ProfileProgress {
   fullName: string
   approvalStatus: 'DRAFT' | 'PENDING' | 'APPROVED' | 'REJECTED'
   reviewConfirmed: boolean
+  moderationReason: 'PHOTO_REQUIRED' | 'DUPLICATE_PROFILE' | 'DUPLICATE_PHOTO' | null
 }
 
 interface ApiError {
@@ -71,10 +73,12 @@ export async function landingPage(session: Session, signal?: AbortSignal): Promi
 
 type AuthAction = 'signup' | 'resend-otp' | 'verify-otp' | 'login' | 'login/verify-otp' | 'admin/verify-totp' | 'logout'
 
+export type AuthContact = { email: string } | { mobile: string }
+
 type AuthBody =
   | { code: string }
-  | { email: string; code?: string }
-  | { email: string; consentAccepted: boolean; marriageIntentConfirmed: boolean; consentVersion: string }
+  | (AuthContact & { code?: string })
+  | (AuthContact & { consentAccepted: boolean; marriageIntentConfirmed: boolean; consentVersion: string })
 
 export async function postAuth(path: AuthAction, body?: AuthBody) {
   const headers = await csrfHeaders()
@@ -88,6 +92,7 @@ export async function postAuth(path: AuthAction, body?: AuthBody) {
   await checkResponse(response)
   return {
     retryAfter: Number(response.headers.get('Retry-After') ?? 0),
+    demoMobile: response.headers.get('X-Matrimony-OTP-Delivery') === 'mailpit',
     needsAuthenticator: path === 'login/verify-otp' && response.status === 202,
   }
 }

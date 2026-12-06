@@ -10,14 +10,63 @@ server:
       pattern: "%a %t %m %U %s %D"
 
 spring:
+  application:
+    name: matrimony-backend
+  datasource:
+    url: jdbc:postgresql://localhost:5432/matrimony
+    username: postgres
+    password: "${DB_PASSWORD}"
+  flyway:
+    enabled: true
+  jpa:
+    hibernate:
+      ddl-auto: validate
+  mail:
+    host: "${SMTP_HOST:127.0.0.1}"
+    port: "${SMTP_PORT:1025}"
+    properties:
+      "[mail.smtp.connectiontimeout]": 5000
+      "[mail.smtp.timeout]": 5000
+      "[mail.smtp.writetimeout]": 5000
   servlet:
     multipart:
       max-file-size: 5MB
       max-request-size: 6MB
 
+springdoc:
+  api-docs:
+    enabled: ${MATRIMONY_API_DOCS_ENABLED:false}
+    path: /api/openapi
+    version: openapi_3_0
+  paths-to-match: /api/**
+  override-with-generic-response: false
+
 app:
+  auth:
+    jwt-key: "${AUTH_JWT_KEY:}"
+    cookie-secure: "${AUTH_COOKIE_SECURE:false}"
+    access-minutes: "${AUTH_ACCESS_MINUTES:30}"
+  security:
+    email-encryption-key: "${EMAIL_ENCRYPTION_KEY}"
+    email-hmac-key: "${EMAIL_HMAC_KEY}"
+  payments:
+    mode: "${PAYMENTS_MODE:}"
+    razorpay-key-id: "${RAZORPAY_TEST_KEY_ID:}"
+    razorpay-key-secret: "${RAZORPAY_TEST_KEY_SECRET:}"
+  calls:
+    turn-urls: "${CALL_TURN_URLS:}"
+    turn-secret: "${CALL_TURN_SECRET:}"
+  trust:
+    demo: "${VERIFICATION_DEMO:false}"
+    twilio-service-sid: "${TWILIO_VERIFY_SERVICE_SID:}"
+    twilio-key: "${TWILIO_API_KEY:}"
+    twilio-secret: "${TWILIO_API_SECRET:}"
+    twilio-template-sid: "${TWILIO_VERIFY_TEMPLATE_SID:}"
+    didit-key: "${DIDIT_API_KEY:}"
+    didit-workflow: "${DIDIT_WORKFLOW_ID:}"
   mail:
-    frontend-url: "${MATRIMONY_FRONTEND_URL:http://localhost:5173}"
+    from: "${SMTP_FROM:no-reply@matrimony.test}"
+    frontend-url: "${MATRIMONY_FRONTEND_URL:http://127.0.0.1:5173}"
   admin:
     totp-secrets: "${ADMIN_TOTP_SECRETS:}"
   discovery:

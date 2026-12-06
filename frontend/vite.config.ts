@@ -5,7 +5,7 @@ const securityHeaders = {
   'X-Content-Type-Options': 'nosniff',
   'X-Frame-Options': 'DENY',
   'Referrer-Policy': 'no-referrer',
-  'Permissions-Policy': 'camera=(), microphone=(), geolocation=(), payment=()',
+  'Permissions-Policy': 'camera=(self), microphone=(self), geolocation=(), payment=()',
   'Cross-Origin-Resource-Policy': 'same-origin',
 }
 
@@ -17,6 +17,7 @@ function contentPolicy(development: boolean) {
     "frame-ancestors 'none'",
     "base-uri 'self'",
     "form-action 'self'",
+    "media-src 'self' blob:",
     "img-src 'self' blob: data:",
     "connect-src 'self' ws://localhost:* ws://127.0.0.1:*",
     "script-src 'self'" + inline,
@@ -33,6 +34,7 @@ const apiProxy = {
 export default defineConfig({
   plugins: [react()],
   server: {
+    host: '127.0.0.1',
     cors: false,
     headers: { ...securityHeaders, 'Content-Security-Policy': contentPolicy(true) },
     proxy: {
@@ -44,7 +46,9 @@ export default defineConfig({
     },
   },
   preview: {
+    host: '0.0.0.0',
     cors: false,
+    allowedHosts: ['finger-mini-pond-bridges.trycloudflare.com'],
     headers: { ...securityHeaders, 'Content-Security-Policy': contentPolicy(false) },
   },
 })

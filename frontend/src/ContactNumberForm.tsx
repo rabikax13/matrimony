@@ -69,7 +69,7 @@ function ContactNumberForm() {
           readOnly={saving} value={number} placeholder="+91"
           onChange={(event) => { setNumber(event.target.value); setError(''); setSaved(false) }}
           aria-invalid={Boolean(error)} aria-describedby={error ? 'contact-hint contact-error' : 'contact-hint'} />
-        <p className="field-hint" id="contact-hint">Stored privately in your account.</p>
+        <p className="field-hint" id="contact-hint">Stored privately in your account. Phone sharing uses the separate number you verify under Account.</p>
         {error && <p id="contact-error" className="error" role="alert">{error}</p>}
         <button className="secondary-button" disabled={checking || saving || !number.trim()}>
           {saving ? 'Saving…' : added ? 'Update contact number' : 'Save contact number'}

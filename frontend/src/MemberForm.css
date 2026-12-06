@@ -3,26 +3,6 @@
 .secondary-button { background: var(--paper); color: var(--accent); border-color: var(--accent); }
 .account-panel .primary-link { text-align: center; }
 
-.onboarding-header {
-  padding-inline: max(1.5rem, calc((100vw - 80rem) / 2));
-  border-bottom-color: #eee7e2;
-}
-
-.onboarding-header .brand {
-  display: inline-flex;
-  align-items: center;
-  gap: .65rem;
-  font: 750 1.5rem/1.2 system-ui, sans-serif;
-  letter-spacing: -.05em;
-}
-
-.onboarding-wordmark {
-  color: var(--ink);
-  font-size: .57rem;
-  text-transform: uppercase;
-  letter-spacing: .07em;
-}
-
 .auth-shell.onboarding-layout {
   place-items: start center;
   padding: clamp(1.5rem, 4vw, 3.35rem) clamp(1rem, 4vw, 2.5rem) 3rem;
@@ -164,7 +144,6 @@
 }
 
 @media (max-width: 520px) {
-  .onboarding-header { padding-inline: 1rem; }
   .member-fields, .onboarding-aside { grid-template-columns: 1fr; }
   .preference-range .member-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }

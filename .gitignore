@@ -4,3 +4,8 @@
 
 # Local security scan reports
 /reports/security/
+# Local credentials and service data
+.env
+.env.*
+!.env.example
+/.local-data/

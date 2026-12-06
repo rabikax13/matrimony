@@ -1,6 +1,11 @@
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import type { FormEvent } from 'react'
 import { AuthError, checkResponse, csrfHeaders } from './auth'
+import { errorText, useDiscovery } from './useDiscovery'
+import { ErrorPanel } from './DiscoveryError'
+import { CompatibilityPanel, SaveSearchForm, ShortlistControl } from './MatchingPages'
+import type { Compatibility, Porutham } from './MatchingPages'
+import { ContactSharing } from './ContactSharing'
 import SafetyActions from './SafetyActions'
 import './DiscoveryPages.css'
 
@@ -18,6 +23,9 @@ interface ProfileSummary {
   education: string
   occupation: string
   matchScore: number | null
+  previewUrl: string | null
+  photoReviewed: boolean
+  verificationBadge: 'IDENTITY_VERIFIED' | 'PHONE_VERIFIED' | 'DEMO_IDENTITY' | 'DEMO_PHONE' | 'NONE'
 }
 
 interface InterestLink {
@@ -45,38 +53,9 @@ interface ProfileDetail {
   profile: ProfileSummary
   aboutMe: string | null
   interest: InterestLink | null
-}
-
-type Result<T> =
-  | { state: 'loading' }
-  | { state: 'ready'; data: T }
-  | { state: 'error'; error: unknown }
-
-function useDiscovery<T>(path: string) {
-  const [attempt, setAttempt] = useState(0)
-  const key = path + '#' + attempt
-  const [last, setLast] = useState<{ key: string; result: Result<T> } | null>(null)
-
-  useEffect(() => {
-    const controller = new AbortController()
-    async function load() {
-      try {
-        const response = await fetch(path, { signal: controller.signal, cache: 'no-store' })
-        await checkResponse(response)
-        const data: T = await response.json()
-        if (!controller.signal.aborted) setLast({ key, result: { state: 'ready', data } })
-      } catch (error) {
-        if (!controller.signal.aborted) setLast({ key, result: { state: 'error', error } })
-      }
-    }
-    queueMicrotask(() => {
-      if (!controller.signal.aborted) void load()
-    })
-    return () => controller.abort()
-  }, [key, path])
-
-  const result: Result<T> = last?.key === key ? last.result : { state: 'loading' }
-  return { result, retry: () => setAttempt(count => count + 1) }
+  shortlisted: boolean
+  compatibility: Compatibility
+  porutham: Porutham
 }
 
 async function writeInterest(path: string, method: 'POST' | 'PATCH', payload: object) {
@@ -86,61 +65,35 @@ async function writeInterest(path: string, method: 'POST' | 'PATCH', payload: ob
   await checkResponse(response)
 }
 
-function RateLimitPanel({ retryAt, retry }: { retryAt: number | null; retry: () => void }) {
-  const [now, setNow] = useState(Date.now)
-  const seconds = retryAt === null ? 0 : Math.max(0, Math.ceil((retryAt - now) / 1000))
-
-  useEffect(() => {
-    if (retryAt === null) return
-    const interval = window.setInterval(() => {
-      const current = Date.now()
-      setNow(current)
-      if (current >= retryAt) window.clearInterval(interval)
-    }, 250)
-    return () => window.clearInterval(interval)
-  }, [retryAt])
-
-  return <div className="discovery-state">
-    <h2>Too many requests</h2>
-    <p role="alert">You’ve reached the limit for this action.</p>
-    {seconds > 0
-      ? <p>Try again in {seconds} {seconds === 1 ? 'second' : 'seconds'}.</p>
-      : <p role="status">You can try again now.</p>}
-    <button type="button" className="secondary-button" disabled={seconds > 0} onClick={retry}>Try again</button>
-  </div>
+const verificationLabels = {
+  IDENTITY_VERIFIED: 'Identity verified',
+  PHONE_VERIFIED: 'Phone verified',
+  DEMO_IDENTITY: 'Demo identity check',
+  DEMO_PHONE: 'Demo phone check',
+  NONE: '',
 }
 
-function ErrorPanel({ error, retry }: { error: unknown; retry: () => void }) {
-  const approvalRequired = error instanceof AuthError && error.body.code === 'PROFILE_APPROVAL_REQUIRED'
-  const signedOut = error instanceof AuthError && error.status === 401
-  const unavailable = error instanceof AuthError && error.body.code === 'PROFILE_NOT_FOUND'
+function ProfileChecks({ profile }: { profile: ProfileSummary }) {
+  const badge = verificationLabels[profile.verificationBadge]
+  if (!badge && !profile.photoReviewed) return null
+  return <ul className="profile-checks" aria-label="Profile checks">
+    {badge && <li data-demo={profile.verificationBadge.startsWith('DEMO_')}>{badge}</li>}
+    {profile.photoReviewed && <li>Photo reviewed</li>}
+  </ul>
+}
 
-  if (error instanceof AuthError && error.status === 429) {
-    return <RateLimitPanel retryAt={error.retryAt} retry={retry} />
+function ProfileAvatar({ name, previewUrl }: { name: string; previewUrl?: string | null }) {
+  const [failedUrl, setFailedUrl] = useState<string>()
+  if (previewUrl && previewUrl !== failedUrl) {
+    return <img className="discovery-avatar" src={previewUrl} alt={`Blurred profile photo of ${name}`}
+      loading="lazy" onError={() => setFailedUrl(previewUrl)} />
   }
-  return (
-    <div className="discovery-state" role="alert">
-      <h2>{approvalRequired ? 'Profile approval required' : unavailable ? 'Profile unavailable' : 'Couldn’t load this page'}</h2>
-      <p>{approvalRequired ? 'You can search and use interests once your profile is approved.' : errorText(error)}</p>
-      {approvalRequired ? <a href="/account">View profile status</a>
-        : signedOut ? <a href="/login">Sign in again</a>
-          : unavailable ? <a href="/search">Back to search</a>
-            : <button type="button" className="secondary-button" onClick={retry}>Try again</button>}
-    </div>
-  )
-}
-
-function errorText(error: unknown) {
-  return error instanceof AuthError ? error.message : 'The connection failed. Please try again.'
-}
-
-function Initials({ name }: { name: string }) {
   const initials = name.trim().split(/\s+/).slice(0, 2).map(part => Array.from(part)[0]).join('').toLocaleUpperCase()
-  return <span className="discovery-initials" aria-hidden="true">{initials}</span>
+  return <span className="discovery-avatar" aria-hidden="true">{initials}</span>
 }
 
 function Score({ score }: { score: number | null | undefined }) {
-  return score == null ? null : <span className="discovery-score">{score}% match</span>
+  return score == null ? null : <span className="discovery-score">{score}% preference match</span>
 }
 
 const filterFields = [
@@ -167,11 +120,14 @@ function currentFilters() {
 export function ProfileSearch() {
   const [filters] = useState(currentFilters)
   const [cursors, setCursors] = useState<string[]>([])
+  const [filtersOpen, setFiltersOpen] = useState<boolean | null>(null)
   const query = new URLSearchParams(filters)
   const filterSuffix = filters.size ? '?' + filters : ''
   if (cursors.length) query.set('cursor', cursors[cursors.length - 1])
   const { result, retry } = useDiscovery<SearchPage>('/api/search?' + query)
   const fieldErrors = result.state === 'error' && result.error instanceof AuthError ? result.error.body.fieldErrors : undefined
+
+  const showFilters = filtersOpen ?? Boolean(fieldErrors)
 
   function search(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -184,34 +140,53 @@ export function ProfileSearch() {
 
   return (
     <>
-      <h1 id="page-title">Search profiles</h1>
+      <div className="page-intro search-intro">
+        <div><h1 id="page-title">Search profiles</h1>
+          <p>Discover people and narrow your search by what matters to you.</p></div>
+        <button type="button" className="secondary-button mobile-filter-button"
+          aria-expanded={showFilters} aria-controls="search-tools"
+          onClick={() => setFiltersOpen(!showFilters)}>{showFilters ? 'Hide filters' : 'Filters'}{filters.size > 0 ? ' · ' + filters.size : ''}</button>
+      </div>
+      {filters.size > 0 && <div className="applied-filters" aria-label="Applied filters">
+        {[...filters].map(([key, value]) => {
+          const next = new URLSearchParams(filters)
+          next.delete(key)
+          const label = filterFields.find(field => field.name === key)?.label
+          const display = key === 'gender' ? value === 'FEMALE' ? 'Woman' : 'Man' : value
+          return <a key={key} href={next.size ? '/search?' + next : '/search'}
+            aria-label={'Remove ' + label + ' filter'}>{label} · {display} <span aria-hidden="true">×</span></a>
+        })}
+      </div>}
       <div className="discovery-search-layout">
-        <form className="discovery-panel discovery-filters" onSubmit={search} aria-labelledby="discovery-filters">
-          <h2 id="discovery-filters">Filters</h2>
-          <div className="discovery-fields">
-            {filterFields.map(({ name, label, min, max, maxLength }) => {
-              const error = fieldErrors?.[name]?.[0]
-              const props = {
-                id: 'search-' + name, name, defaultValue: filters.get(name) ?? '',
-                'aria-invalid': Boolean(error), 'aria-describedby': error ? 'search-' + name + '-error' : undefined,
-              }
-              return <div key={name} className={min === undefined ? 'wide-field' : undefined}>
-                <label htmlFor={props.id}>{label}</label>
-                {name === 'gender' ? <select {...props}>
-                  <option value="">Any</option>
-                  <option value="FEMALE">Woman</option>
-                  <option value="MALE">Man</option>
-                </select> : <input {...props} type={min === undefined ? 'text' : 'number'} min={min} max={max}
-                  maxLength={maxLength} />}
-                {error && <p className="error" id={props.id + '-error'}>{error}</p>}
-              </div>
-            })}
-          </div>
-          <div className="discovery-actions">
-            <button>Apply filters</button>
-            {filters.size > 0 && <a href="/search">Clear filters</a>}
-          </div>
-        </form>
+        <aside className="matching-search-tools" id="search-tools" data-expanded={showFilters}>
+          <form className="discovery-panel discovery-filters" onSubmit={search} aria-labelledby="discovery-filters">
+            <h2 id="discovery-filters">Filters</h2>
+            <div className="discovery-fields">
+              {filterFields.map(({ name, label, min, max, maxLength }) => {
+                const error = fieldErrors?.[name]?.[0]
+                const props = {
+                  id: 'search-' + name, name, defaultValue: filters.get(name) ?? '',
+                  'aria-invalid': Boolean(error), 'aria-describedby': error ? 'search-' + name + '-error' : undefined,
+                }
+                return <div key={name} className={min === undefined ? 'wide-field' : undefined}>
+                  <label htmlFor={props.id}>{label}</label>
+                  {name === 'gender' ? <select {...props}>
+                    <option value="">Any</option>
+                    <option value="FEMALE">Woman</option>
+                    <option value="MALE">Man</option>
+                  </select> : <input {...props} type={min === undefined ? 'text' : 'number'} min={min} max={max}
+                    maxLength={maxLength} />}
+                  {error && <p className="error" id={props.id + '-error'}>{error}</p>}
+                </div>
+              })}
+            </div>
+            <div className="discovery-actions">
+              <button>Apply filters</button>
+              {filters.size > 0 && <a href="/search">Clear filters</a>}
+            </div>
+          </form>
+          {result.state === 'ready' && <SaveSearchForm filters={filters} />}
+        </aside>
         <section aria-label="Search results" aria-busy={result.state === 'loading'}>
           {result.state === 'loading' ? <p className="discovery-state" role="status">Loading profiles…</p>
             : result.state === 'error' ? <ErrorPanel error={result.error} retry={retry} />
@@ -222,15 +197,16 @@ export function ProfileSearch() {
                 : <>
                   <div className="discovery-results-heading">
                     <h2>Results</h2>
-                    <p>Page {cursors.length + 1}</p>
+                    <p>{result.data.profiles.length} {result.data.profiles.length === 1 ? 'profile' : 'profiles'} on this page</p>
                   </div>
                   <ul className="discovery-results">
                     {result.data.profiles.map(profile => <li className="discovery-panel discovery-result" key={profile.id}>
-                      <Initials name={profile.fullName} />
+                      <ProfileAvatar name={profile.fullName} previewUrl={profile.previewUrl} />
                       <div>
                         <h3><a href={'/profiles/' + profile.id + filterSuffix}>{profile.fullName}</a></h3>
                         <p>{profile.age} years · {profile.city}</p>
                         <p>{profile.occupation} · {profile.education}</p>
+                        <ProfileChecks profile={profile} />
                       </div>
                       <Score score={profile.matchScore} />
                     </li>)}
@@ -305,7 +281,7 @@ export function ProfileView({ profileId }: { profileId: string }) {
     return <><h1 id="page-title">Profile</h1><ErrorPanel error={result.error} retry={retry} /></>
   }
 
-  const { profile, aboutMe, interest } = result.data
+  const { profile, aboutMe, interest, shortlisted, compatibility, porutham } = result.data
   const facts = [
     ['Age', profile.age + ' years'], ['Gender', profile.gender === 'FEMALE' ? 'Woman' : 'Man'],
     ['Height', profile.heightCm + ' cm'], ['Marital status', profile.maritalStatus],
@@ -317,9 +293,12 @@ export function ProfileView({ profileId }: { profileId: string }) {
       <a className="discovery-back" href={filters.size ? '/search?' + filters : '/search'}>Back to search</a>
       <article className="discovery-panel discovery-profile">
         <div className="discovery-profile-top">
-          <Initials name={profile.fullName} />
-          <div><h1 id="page-title">{profile.fullName}</h1><p>{profile.city}</p></div>
-          <Score score={profile.matchScore} />
+          <ProfileAvatar name={profile.fullName} previewUrl={profile.previewUrl} />
+          <div>
+            <h1 id="page-title">{profile.fullName}</h1><p>{profile.city}</p><ProfileChecks profile={profile} />
+            {profile.photoReviewed && !profile.previewUrl && <a href="/plans">View photo with Plus</a>}
+          </div>
+          <ShortlistControl profileId={profile.id} initial={shortlisted} />
         </div>
         <div className="discovery-profile-body">
           <section aria-label="Profile details">
@@ -344,6 +323,8 @@ export function ProfileView({ profileId }: { profileId: string }) {
               role={change.message.error ? 'alert' : 'status'}>{change.message.text}</p>}
           </section>
         </div>
+        {interest?.status === 'ACCEPTED' && <ContactSharing profileId={profile.id} />}
+        <CompatibilityPanel score={compatibility} porutham={porutham} />
         <SafetyActions profileId={profile.id} name={profile.fullName} returnTo="/search" />
       </article>
     </>
@@ -381,7 +362,7 @@ export function InterestsPage() {
           </div>
             : <ul className="discovery-results" aria-label={outgoing ? 'Sent interests' : 'Received interests'}>
               {result.data.map(interest => <li className="discovery-panel discovery-result interest-row" key={interest.id}>
-                <Initials name={interest.fullName} />
+                <ProfileAvatar name={interest.fullName} />
                 <div>
                   <h3><a href={'/profiles/' + interest.profileId}>{interest.fullName}</a></h3>
                   <p>{interest.city}</p>
